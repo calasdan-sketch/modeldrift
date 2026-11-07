@@ -16,6 +16,7 @@ from pathlib import Path
 from .baseline import FORMAT_VERSION
 from .compare import index_exceeds
 from .fsio import atomic_write_text, file_lock
+from .formats import surfaces, surfaces_line
 from .textsafe import safe_text
 
 
@@ -70,6 +71,8 @@ def render_text(model: str, endpoint: str, index_info: dict,
         + (f"{unconfirmed} unconfirmed, " if unconfirmed else "")
         + f"{index_info['total']} total"
     )
+    if comparisons:
+        lines.append(surfaces_line(comparisons))
     # Alert test on the full-precision index (see compare:
     # compute_index) — the displayed number is rounded, the
     # decision is not. Strict `>`: a threshold of 100 never
@@ -119,6 +122,7 @@ def render_json(model: str, endpoint: str, index_info: dict,
         "total": index_info["total"],
         "drift_threshold": drift_threshold,
         "alert": alert,
+        "surfaces": surfaces(comparisons),
         "probes": comparisons,
     }
     if extras:
@@ -200,12 +204,20 @@ def _update_index_locked(path, model, index_info, day, probe_set_hash,
         entry["probe_set_hash"] = probe_set_hash
     if endpoint:
         entry["endpoint"] = endpoint
-    entries = [
-        e for e in doc["entries"]
-        if not (e.get("model") == model and e.get("week") == week
+    def same(e):
+        return (e.get("model") == model and e.get("week") == week
                 and e.get("endpoint") == endpoint
                 and e.get("probe_set_hash") == probe_set_hash)
-    ]
+    # A later check in the same week replaces the entry's `index`
+    # (latest wins) but must not erase a worse earlier result: keep
+    # how many checks the week saw and the highest index among them.
+    previous = [e for e in doc["entries"] if same(e)]
+    prior_checks = max([e.get("checks", 1) for e in previous] or [0])
+    prior_vals = [e.get("max_index", e.get("index")) for e in previous]
+    entry["checks"] = prior_checks + 1
+    entry["max_index"] = max([index_info["index"]] + [
+        v for v in prior_vals if isinstance(v, (int, float))])
+    entries = [e for e in doc["entries"] if not same(e)]
     entries.append(entry)
     entries.sort(key=lambda e: (e.get("model", ""), e.get("week", ""),
                                 e.get("endpoint") or "",
@@ -222,12 +234,23 @@ def render_index_text(doc: dict) -> str:
         return "no index entries recorded yet\n"
     lines = ["modeldrift local index (one number per model per week):",
              "  (entries are comparable only when probe set + endpoint match)"]
+    last_seen: dict = {}
     for e in doc["entries"]:
+        key = (e.get("model"), e.get("endpoint"), e.get("probe_set_hash"))
+        prev = last_seen.get(key)
+        last_seen[key] = e
+        trend = ""
+        if prev is not None:
+            trend = f" {e['index'] - prev['index']:+.2f} vs {prev['week']}"
+        worst = ""
+        if e.get("checks", 1) > 1 and e.get("max_index", e["index"]) > e["index"]:
+            worst = (f", worst of {e['checks']} checks this week "
+                     f"{e['max_index']:.2f}")
         short_hash = (e["probe_set_hash"][:12]
                       if e.get("probe_set_hash") else "unknown")
         endpoint = e.get("endpoint") or "unknown"
         lines.append(
-            f"  {e['model']} week of {e['week']}: {e['index']:.2f} "
+            f"  {e['model']} week of {e['week']}: {e['index']:.2f}{trend}{worst} "
             f"({e['changed']}/{e['changed'] + e['unchanged']} probes changed"
             + (f", {e['errors']} errored" if e["errors"] else "")
             + (f", {e.get('unstable', 0)} unstable"
@@ -239,3 +262,28 @@ def render_index_text(doc: dict) -> str:
             + f"; probe set {short_hash}, endpoint {endpoint})"
         )
     return "\n".join(safe_text(line) for line in lines) + "\n"
+
+
+def _csv_cell(value: object) -> str:
+    """CSV cell, hardened against spreadsheet formula injection
+    (a model name starting with = + - @ would otherwise execute)."""
+    text = safe_text(value if value is not None else "")
+    text = text.replace("\n", " ")
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        text = "'" + text
+    if any(c in text for c in ',"'):
+        text = '"' + text.replace('"', '""') + '"'
+    return text
+
+
+INDEX_CSV_COLUMNS = ("model", "week", "index", "max_index", "checks",
+                     "changed", "unchanged", "errors", "unstable",
+                     "unconfirmed", "probes_total", "ci_low", "ci_high",
+                     "probe_set_hash", "endpoint")
+
+
+def render_index_csv(doc: dict) -> str:
+    rows = [",".join(INDEX_CSV_COLUMNS)]
+    for e in doc["entries"]:
+        rows.append(",".join(_csv_cell(e.get(c)) for c in INDEX_CSV_COLUMNS))
+    return "\n".join(rows) + "\n"

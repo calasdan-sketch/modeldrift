@@ -8,6 +8,8 @@ Commands:
   report    re-render the last check from stored files (no endpoint call)
   index     show the local weekly index (one number per model per week)
   estimate  print request/token counts and a cost ceiling (makes no request)
+  history   audit trail: one hash-chained line per check (--verify)
+  status    baseline age, last check, history chain state (no request)
 
 Exit codes: 0 ok / no drift alert, 1 drift alert (check only),
 2 usage error, endpoint error, or no verdict possible.
@@ -40,6 +42,8 @@ from . import baseline as basemod
 from . import compare as comparemod
 from . import confirm as confirmmod
 from . import cost as costmod
+from . import formats as fmtmod
+from . import history as histmod
 from . import report as reportmod
 from .client import (
     EndpointError,
@@ -56,6 +60,7 @@ DEFAULT_PROBES = "./modeldrift-probes.json"
 DEFAULT_BASELINE = "./modeldrift-baseline.json"
 DEFAULT_RUN = "./modeldrift-last-run.json"
 DEFAULT_INDEX = "./modeldrift-index.json"
+DEFAULT_HISTORY = "./modeldrift-history.jsonl"
 DEFAULT_ENDPOINT = "http://127.0.0.1:11434/v1"
 DEFAULT_API_KEY_ENV = "OPENAI_API_KEY"
 DEFAULT_TIMEOUT = 120
@@ -83,8 +88,10 @@ def _build_client(args) -> OpenAIClient | None:
     except EndpointError as e:
         print(f"modeldrift: error: {safe_text(e)}", file=sys.stderr)
         return None
-    return OpenAIClient(args.endpoint, key, timeout=args.timeout,
-                        retries=getattr(args, "retries", 2))
+    client = OpenAIClient(args.endpoint, key, timeout=args.timeout,
+                          retries=getattr(args, "retries", 2))
+    client.set_deadline(getattr(args, "deadline", None))
+    return client
 
 
 def _run_or_fail(client: OpenAIClient, model: str, probes: list[dict],
@@ -197,6 +204,18 @@ def _validate_run_options(args) -> int | None:
     mr = getattr(args, "max_requests", None)
     if mr is not None and mr < 1:
         return _fail("--max-requests must be at least 1")
+    if getattr(args, "timeout", 1) < 1:
+        return _fail("--timeout must be at least 1 second")
+    dl = getattr(args, "deadline", None)
+    if dl is not None and not (0 < dl < float("inf")):
+        return _fail("--deadline must be a positive number of seconds")
+    age = getattr(args, "max_baseline_age_days", None)
+    if age is not None and not (0 < age < float("inf")):
+        return _fail("--max-baseline-age-days must be a positive number")
+    if getattr(args, "json", False) and \
+            getattr(args, "format", "text") not in ("text", "json"):
+        return _fail("--json and --format "
+                     f"{args.format} conflict; use one")
     for name in ("price_in", "price_out"):
         v = getattr(args, name, None)
         if v is not None and (v != v or v < 0 or v == float("inf")):
@@ -477,6 +496,80 @@ def _verdict_and_report(args, probe_set, baseline, comparisons) -> tuple[int, di
     return (1 if alert else 0), index_info, alert
 
 
+def _render_report(args, model, endpoint, index_info, comparisons,
+                   threshold, probe_hash, alert, extras=None) -> str:
+    """One place that turns a verdict into the chosen output format."""
+    fmt = "json" if getattr(args, "json", False) else \
+        getattr(args, "format", "text")
+    if fmt == "json":
+        return json.dumps(reportmod.render_json(
+            model, endpoint, index_info, comparisons, threshold,
+            probe_hash, alert, extras), indent=2) + "\n"
+    if fmt == "markdown":
+        return fmtmod.render_markdown(model, endpoint, index_info,
+                                      comparisons, threshold, probe_hash)
+    if fmt == "junit":
+        return fmtmod.render_junit(model, endpoint, index_info,
+                                   comparisons, threshold, probe_hash)
+    return reportmod.render_text(model, endpoint, index_info, comparisons,
+                                 threshold, probe_hash)
+
+
+def _record_history(args, model, endpoint, probe_hash, index_info,
+                    outcome, alert, requests) -> bool:
+    """Append one audit line. Returns False (after saying why) on
+    failure; never raises. --no-history skips it."""
+    if getattr(args, "no_history", False):
+        return True
+    try:
+        histmod.append(args.history_file, {
+            "at": basemod._utcnow(), "tool_version": __version__,
+            "model": model, "endpoint": endpoint,
+            "probe_set_hash": probe_hash, "outcome": outcome,
+            "alert": bool(alert), "threshold": args.drift_threshold,
+            "index": index_info["index"], "changed": index_info["changed"],
+            "unchanged": index_info["unchanged"],
+            "errors": index_info["errors"],
+            "unstable": index_info.get("unstable", 0),
+            "unconfirmed": index_info.get("unconfirmed", 0),
+            "total": index_info["total"], "requests": requests,
+            "ci_low": index_info.get("ci_low"),
+            "ci_high": index_info.get("ci_high"),
+        })
+    except (histmod.HistoryError, OSError, TimeoutError) as e:
+        print(f"modeldrift: error: could not record check history: "
+              f"{safe_text(e)}", file=sys.stderr)
+        return False
+    return True
+
+
+def _warn_baseline_age(args, baseline: dict) -> None:
+    limit = getattr(args, "max_baseline_age_days", None)
+    if limit is None:
+        return
+    age = baseline_age_days(baseline)
+    if age is None:
+        print("modeldrift: warning: baseline has no readable created_at; "
+              "cannot check its age", file=sys.stderr)
+    elif age > limit:
+        print(f"modeldrift: warning: baseline is {age:.0f} day(s) old "
+              f"(limit {limit:g}); consider `baseline --force` if the "
+              "model or your accepted behaviour has moved on",
+              file=sys.stderr)
+
+
+def baseline_age_days(baseline: dict, now=None):
+    from datetime import datetime, timezone
+    raw = baseline.get("created_at")
+    try:
+        t = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return ((now or datetime.now(timezone.utc)) - t).total_seconds() / 86400
+
+
 def cmd_check(args) -> int:
     loaded = _load_probes(args.probes)
     if loaded[0] is None:
@@ -497,6 +590,7 @@ def cmd_check(args) -> int:
         )
     except basemod.BaselineError as e:
         return _fail(str(e))
+    _warn_baseline_age(args, baseline)
     first_stage = sum(p["samples"] for p in probe_set["probes"])
     gate = _budget_gate(args, first_stage)
     if gate is not None:
@@ -560,18 +654,17 @@ def cmd_check(args) -> int:
     )
     if exit_code == 2 or low_coverage:
         _warn_partial_errors(results)
-        if args.json:
-            print(json.dumps(reportmod.render_json(
-                args.model, display_endpoint.rstrip("/"), index_info,
-                comparisons, args.drift_threshold, probe_set["hash"],
-                False, extras,
-            ), indent=2))
-        else:
-            print(reportmod.render_text(
-                args.model, display_endpoint.rstrip("/"), index_info,
-                comparisons, args.drift_threshold, probe_set["hash"],
-            ), end="")
+        print(_render_report(
+            args, args.model, display_endpoint.rstrip("/"), index_info,
+            comparisons, args.drift_threshold, probe_set["hash"], False,
+            extras), end="")
+        if not args.json:
             print(usage_line, file=sys.stderr)
+        # An audit trail must show the gaps too: a check that could
+        # not reach a verdict is recorded as such, never skipped.
+        _record_history(args, args.model, display_endpoint.rstrip("/"),
+                        probe_set["hash"], index_info, "no-verdict",
+                        False, client.request_count)
         if low_coverage:
             print(
                 "modeldrift: error: no verdict: low coverage "
@@ -606,18 +699,17 @@ def cmd_check(args) -> int:
         )
     except reportmod.CorruptIndexError as e:
         return _fail(str(e))
+    if not _record_history(args, args.model, display_endpoint.rstrip("/"),
+                           probe_set["hash"], index_info,
+                           "alert" if alert else "ok", alert,
+                           client.request_count):
+        return 2
     _warn_partial_errors(results)
-    if args.json:
-        print(json.dumps(reportmod.render_json(
-            args.model, display_endpoint.rstrip("/"), index_info,
-            comparisons, args.drift_threshold, probe_set["hash"], alert,
-            extras,
-        ), indent=2))
-    else:
-        print(reportmod.render_text(
-            args.model, display_endpoint.rstrip("/"), index_info,
-            comparisons, args.drift_threshold, probe_set["hash"],
-        ), end="")
+    print(_render_report(
+        args, args.model, display_endpoint.rstrip("/"), index_info,
+        comparisons, args.drift_threshold, probe_set["hash"], alert,
+        extras), end="")
+    if not args.json:
         print(usage_line, file=sys.stderr)
     return exit_code
 
@@ -680,18 +772,10 @@ def cmd_report(args) -> int:
     # Legacy baselines may store a raw (userinfo-bearing) endpoint;
     # sanitize defensively at render time.
     display_endpoint = sanitize_endpoint(baseline["endpoint"])
-    if args.json:
-        print(json.dumps(reportmod.render_json(
-            baseline["model"], display_endpoint, index_info,
-            comparisons, args.drift_threshold,
-            baseline["probe_set_hash"], alert,
-        ), indent=2))
-    else:
-        print(reportmod.render_text(
-            baseline["model"], display_endpoint, index_info,
-            comparisons, args.drift_threshold,
-            baseline["probe_set_hash"],
-        ), end="")
+    print(_render_report(
+        args, baseline["model"], display_endpoint, index_info,
+        comparisons, args.drift_threshold, baseline["probe_set_hash"],
+        alert), end="")
     return 0  # report never fails the run — it re-renders a verdict
 
 
@@ -700,10 +784,99 @@ def cmd_index(args) -> int:
         doc = reportmod.read_index(args.index_file)
     except reportmod.CorruptIndexError as e:
         return _fail(str(e))
+    if args.json and args.csv:
+        return _fail("--json and --csv conflict; use one")
     if args.json:
         print(json.dumps(doc, indent=2))
+    elif args.csv:
+        print(reportmod.render_index_csv(doc), end="")
     else:
         print(reportmod.render_index_text(doc), end="")
+    return 0
+
+
+def cmd_history(args) -> int:
+    status = histmod.verify(args.history_file)
+    try:
+        records = histmod.read(args.history_file)
+    except histmod.HistoryError as e:
+        return _fail(str(e))
+    if args.limit < 1:
+        return _fail("--limit must be at least 1")
+    shown = records[-args.limit:]
+    if args.json:
+        print(json.dumps({"verify": status, "records": shown}, indent=2))
+    else:
+        if not records:
+            print("no checks recorded yet")
+        for r in shown:
+            idx = r.get("index")
+            print(safe_text(
+                f"#{r.get('seq')} {r.get('at')} {r.get('model')} "
+                f"{r.get('outcome')} index="
+                f"{'n/a' if idx is None else format(idx, '.2f')} "
+                f"({r.get('changed')} changed, {r.get('errors')} errored, "
+                f"{r.get('requests')} requests) hash {str(r.get('hash'))[:12]}"
+            ))
+        if args.verify or not status["ok"]:
+            print("chain: " + ("OK" if status["ok"] else "BROKEN")
+                  + f" ({status['count']} record(s))"
+                  + (f"; newest hash {status['last_hash']}"
+                     if status["last_hash"] else ""))
+            for prob in status["problems"]:
+                print("  " + safe_text(prob))
+    if args.verify and not status["ok"]:
+        return 2
+    return 0
+
+
+def cmd_status(args) -> int:
+    try:
+        baseline = basemod.read_baseline(args.baseline)
+    except basemod.BaselineError as e:
+        return _fail(str(e))
+    age = baseline_age_days(baseline)
+    out = {
+        "model": baseline["model"], "endpoint": baseline["endpoint"],
+        "probe_set_hash": baseline["probe_set_hash"],
+        "baseline_created_at": baseline.get("created_at"),
+        "baseline_age_days": None if age is None else round(age, 1),
+        "baseline_probes": len(baseline["results"]),
+        "last_run_at": None, "last_check": None, "history": None,
+        "warnings": [],
+    }
+    try:
+        out["last_run_at"] = basemod.read_run(args.run_file).get(
+            "recorded_at")
+    except basemod.BaselineError:
+        pass
+    try:
+        records = histmod.read(args.history_file)
+        chain = histmod.verify(args.history_file)
+        out["history"] = {"records": len(records), "chain_ok": chain["ok"]}
+        if records:
+            last = records[-1]
+            out["last_check"] = {k: last.get(k) for k in
+                                 ("at", "outcome", "index", "alert")}
+        if not chain["ok"]:
+            out["warnings"].append("history chain is BROKEN; run "
+                                   "`modeldrift history --verify`")
+    except histmod.HistoryError as e:
+        out["warnings"].append(str(e))
+    lim = args.max_baseline_age_days
+    if lim is not None and age is not None and age > lim:
+        out["warnings"].append(f"baseline is {age:.0f} day(s) old "
+                               f"(limit {lim:g})")
+    if args.json:
+        print(json.dumps(out, indent=2))
+    else:
+        for k in ("model", "endpoint", "probe_set_hash",
+                  "baseline_created_at", "baseline_age_days",
+                  "baseline_probes", "last_run_at", "last_check",
+                  "history"):
+            print(safe_text(f"{k}: {out[k]}"))
+        for w in out["warnings"]:
+            print(safe_text(f"warning: {w}"))
     return 0
 
 
@@ -724,6 +897,11 @@ def _common_endpoint(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--api-key-env", default=DEFAULT_API_KEY_ENV)
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--deadline", type=float, default=None, metavar="SECONDS",
+        help="wall-clock cap for the whole command: once reached, no "
+        "further request is sent and unfinished probes are ERRORs "
+        "(so a hung provider cannot hang your cron job)")
     parser.add_argument(
         "--retries", type=int, default=2,
         help="retries for HTTP 429/502/503/504 only (honours "
@@ -796,6 +974,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="'changed' re-tests CHANGED probes (cheapest); 'suspect' "
         "also re-tests probes that passed with dissent or had no "
         "consensus (more power against partial drift, more calls)")
+    p_check.add_argument(
+        "--format", choices=("text", "json", "markdown", "junit"),
+        default="text", help="report format (--json is the same as "
+        "--format json). markdown suits a PR comment; junit suits CI "
+        "test reporters")
+    p_check.add_argument("--history-file", default=DEFAULT_HISTORY)
+    p_check.add_argument(
+        "--no-history", action="store_true",
+        help="do not append this check to the audit trail")
+    p_check.add_argument(
+        "--max-baseline-age-days", type=float, default=None, metavar="N",
+        help="warn (stderr) when the baseline is older than N days")
     p_check.set_defaults(func=cmd_check)
 
     p_est = sub.add_parser(
@@ -821,6 +1011,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "this; probe sensitivity lives in the probe "
                           "file's similarity thresholds, not here")
     p_report.add_argument("--json", action="store_true")
+    p_report.add_argument(
+        "--format", choices=("text", "json", "markdown", "junit"),
+        default="text")
     p_report.set_defaults(func=cmd_report)
 
     p_index = sub.add_parser(
@@ -828,7 +1021,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_index.add_argument("--index-file", default=DEFAULT_INDEX)
     p_index.add_argument("--json", action="store_true")
+    p_index.add_argument("--csv", action="store_true",
+                         help="one CSV row per entry (spreadsheet "
+                         "formulas in text fields are neutralised)")
     p_index.set_defaults(func=cmd_index)
+
+    p_hist = sub.add_parser(
+        "history", help="audit trail of every check (hash-chained)")
+    p_hist.add_argument("--history-file", default=DEFAULT_HISTORY)
+    p_hist.add_argument("--verify", action="store_true",
+                        help="walk the hash chain; exit 2 if broken")
+    p_hist.add_argument("--limit", type=int, default=20,
+                        help="show only the newest N records (default 20)")
+    p_hist.add_argument("--json", action="store_true")
+    p_hist.set_defaults(func=cmd_history)
+
+    p_stat = sub.add_parser(
+        "status", help="baseline age, last check and history state; "
+        "makes no request")
+    p_stat.add_argument("--baseline", default=DEFAULT_BASELINE)
+    p_stat.add_argument("--run-file", default=DEFAULT_RUN)
+    p_stat.add_argument("--history-file", default=DEFAULT_HISTORY)
+    p_stat.add_argument("--max-baseline-age-days", type=float,
+                        default=None, metavar="N")
+    p_stat.add_argument("--json", action="store_true")
+    p_stat.set_defaults(func=cmd_status)
 
     return parser
 

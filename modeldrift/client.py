@@ -172,11 +172,21 @@ class OpenAIClient:
         self.retries = max(0, int(retries))
         self._sleep = sleep
         self.last_meta: dict = {}
+        # Optional whole-run wall-clock cap (monotonic instant). Once
+        # passed, no further request is sent: it errors instead.
+        self.deadline_at: float | None = None
+        self.deadline_s: float | None = None
         # Every HTTP request attempted (retries included): the
         # honest denominator for "how many calls did this cost".
         self.request_count = 0
         # Endpoint-reported token totals across every successful call.
         self.tokens = {"prompt": 0, "completion": 0, "reported": 0}
+
+    def set_deadline(self, seconds: float | None) -> None:
+        """Stop sending requests `seconds` from now (None = no cap)."""
+        self.deadline_s = seconds
+        self.deadline_at = (None if seconds is None
+                            else time.monotonic() + seconds)
 
     def complete(self, model: str, prompt: str, temperature: float,
                  max_tokens: int) -> str:
@@ -267,6 +277,11 @@ class OpenAIClient:
         Retry-After honoured up to MAX_RETRY_SLEEP seconds)."""
         attempt = 0
         while True:
+            if (self.deadline_at is not None
+                    and time.monotonic() >= self.deadline_at):
+                raise EndpointError(
+                    f"run deadline of {self.deadline_s:g}s reached; "
+                    "request not sent")
             try:
                 return self._post_once(data, headers)
             except _RetryableHTTP as e:
@@ -284,8 +299,27 @@ class OpenAIClient:
         )
         self.request_count += 1
         try:
+            started = time.monotonic()
             with _OPENER.open(req, timeout=self.timeout) as resp:
-                raw = resp.read(MAX_RESPONSE_BYTES + 1)
+                # Read in chunks against a wall-clock deadline: the
+                # socket timeout alone restarts on every received
+                # byte, so a drip-feeding endpoint (1 byte/second)
+                # could hang a cron job forever.
+                chunks = []
+                got = 0
+                read = getattr(resp, "read1", resp.read)
+                while got <= MAX_RESPONSE_BYTES:
+                    if time.monotonic() - started > self.timeout:
+                        raise EndpointError(
+                            "endpoint response not completed within "
+                            f"{self.timeout}s for {self.display_url} "
+                            "(slow or stalled; refused)")
+                    chunk = read(65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    got += len(chunk)
+                raw = b"".join(chunks)
             if len(raw) > MAX_RESPONSE_BYTES:
                 raise EndpointError(
                     f"endpoint response exceeds {MAX_RESPONSE_BYTES} "
