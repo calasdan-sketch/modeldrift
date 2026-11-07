@@ -1,0 +1,90 @@
+"""Crash-safe, concurrency-safe file writes for baseline/run/index.
+
+A cron job killed mid-write must not leave a half-written index
+(which modeldrift would then — correctly — refuse as corrupt, and
+the weekly history would be stuck). Writes go to a private temp
+file in the same directory, are fsynced, then atomically renamed
+over the target. Read-modify-write sections (the index upsert) hold
+an exclusive lock so two overlapping runs cannot lose each other's
+entry.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import time
+from pathlib import Path
+
+try:  # POSIX
+    import fcntl
+except ImportError:  # pragma: no cover — Windows
+    fcntl = None
+
+LOCK_TIMEOUT_S = 30.0
+STALE_LOCK_S = 120.0
+
+
+def atomic_write_text(path: str | Path, text: str, mode: int = 0o600) -> None:
+    p = Path(path)
+    tmp = p.with_name(f".{p.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, p)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    with contextlib.suppress(OSError):  # best effort (e.g. Windows)
+        os.chmod(p, mode)
+
+
+@contextlib.contextmanager
+def file_lock(path: str | Path):
+    """Exclusive advisory lock on `<path>.lock`.
+
+    POSIX: flock (released by the kernel if the process dies).
+    Elsewhere: an O_EXCL lock file with stale-lock takeover.
+    Raises TimeoutError rather than waiting forever.
+    """
+    lock_path = Path(str(path) + ".lock")
+    deadline = time.monotonic() + LOCK_TIMEOUT_S
+    if fcntl is not None:
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() > deadline:
+                        raise TimeoutError(f"could not lock {lock_path}")
+                    time.sleep(0.02)
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+        return
+    while True:  # pragma: no cover — non-POSIX path
+        try:
+            fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(fd)
+            break
+        except FileExistsError:
+            with contextlib.suppress(OSError):
+                if time.time() - lock_path.stat().st_mtime > STALE_LOCK_S:
+                    os.unlink(lock_path)
+                    continue
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"could not lock {lock_path}")
+            time.sleep(0.05)
+    try:  # pragma: no cover
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(lock_path)

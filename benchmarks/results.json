@@ -1,0 +1,681 @@
+{
+ "trials": 1000,
+ "seed": "7",
+ "results": [
+  {
+   "alert_rate": 0.014,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 0.015,
+   "mean_calls": 22.43,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 0.005,
+   "mean_calls": 22.566,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 0.0,
+   "mean_calls": 22.511,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 0.0,
+   "mean_calls": 25.048,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 22.423,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 27.59,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 26.564,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 29.14,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 22.353,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 32.643,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 30.577,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 32.782,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 22.26,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 42.693,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 38.777,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 40.612,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 0.762,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 0.754,
+   "mean_calls": 23.356,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 0.423,
+   "mean_calls": 30.837,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 0.622,
+   "mean_calls": 30.655,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 0.808,
+   "mean_calls": 36.474,
+   "trials": 1000,
+   "q": 0.02,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 0.131,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 0.134,
+   "mean_calls": 22.992,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 0.064,
+   "mean_calls": 23.848,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 0.0,
+   "mean_calls": 23.356,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 0.0,
+   "mean_calls": 29.626,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 22.91,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 28.883,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 27.648,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 33.296,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 22.925,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 33.944,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 31.825,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 36.878,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 22.685,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 43.997,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 40.028,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 44.198,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 0.769,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 0.78,
+   "mean_calls": 23.919,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 0.494,
+   "mean_calls": 31.996,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 0.601,
+   "mean_calls": 31.293,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 0.799,
+   "mean_calls": 40.546,
+   "trials": 1000,
+   "q": 0.05,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 0.466,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 0.445,
+   "mean_calls": 23.951,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 0.242,
+   "mean_calls": 27.608,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 0.02,
+   "mean_calls": 25.994,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 0.037,
+   "mean_calls": 36.792,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 0,
+   "shift": 1.0,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 23.824,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 32.315,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 30.419,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 39.753,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 1,
+   "shift": 1.0,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 23.574,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 37.103,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 34.34,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 42.751,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 2,
+   "shift": 1.0,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 23.307,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 47.001,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 42.803,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 1.0,
+   "mean_calls": 49.635,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 4,
+   "shift": 1.0,
+   "mode": "suspect+b9"
+  },
+  {
+   "alert_rate": 0.878,
+   "mean_calls": 33.0,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "v0.3"
+  },
+  {
+   "alert_rate": 0.849,
+   "mean_calls": 24.721,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "early"
+  },
+  {
+   "alert_rate": 0.569,
+   "mean_calls": 34.707,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "confirm"
+  },
+  {
+   "alert_rate": 0.574,
+   "mean_calls": 33.336,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "confirm+b9"
+  },
+  {
+   "alert_rate": 0.821,
+   "mean_calls": 46.429,
+   "trials": 1000,
+   "q": 0.1,
+   "drifted": 2,
+   "shift": 0.5,
+   "mode": "suspect+b9"
+  }
+ ]
+}

@@ -28,6 +28,26 @@ PYTHONPATH=~/workspace/modeldrift python3 -m modeldrift --help
 
 Python 3.9+, stdlib only, no third-party dependencies.
 
+## Quick start (recommended settings)
+
+```sh
+modeldrift init                                   # 11-probe standard set
+modeldrift estimate --early-stop --confirm-samples 9 \
+    --price-in 1.00 --price-out 3.00              # request counts + $ ceiling, sends NOTHING
+modeldrift baseline --model gpt-x --endpoint https://api.example.com/v1 \
+    --baseline-samples 9 --early-stop             # one-time, makes every check more reliable
+modeldrift check --model gpt-x --endpoint https://api.example.com/v1 \
+    --early-stop --confirm-samples 9 --confirm-scope suspect --max-requests 120
+```
+
+**Real runs cost real money on a paid endpoint** (a standard check is
+33 requests before early stopping; confirmation adds requests only for
+probes that look changed). `estimate` and `--max-requests` exist so the
+bill never surprises you; modeldrift ships no price table (provider prices
+change — you pass your own). Local endpoints (Ollama etc.) are free.
+Without `--confirm-samples` the tool behaves like v0.3.0 and prints a
+reminder when something looks changed.
+
 ## Usage
 
 ```sh
@@ -46,6 +66,9 @@ modeldrift report
 
 # 5. Show the local weekly index (one number per model per week)
 modeldrift index
+
+# Cost plan, sends nothing:
+modeldrift estimate --early-stop --confirm-samples 9
 
 # Inspect a probe set without baselining:
 modeldrift probe --model gpt-x --endpoint https://api.example.com/v1
@@ -80,29 +103,34 @@ anywhere, and v0.3.0 sends nothing anywhere.
 
 ## Example drift report
 
-A provider silently changes one answer (42 → 43), run against the
-standard 11-probe set. The gate fires (real run, abridged — the
-10 unchanged probes follow the same pattern):
+A provider silently changes one answer (42 -> 43), run against the
+standard 11-probe set with `--early-stop --confirm-samples 9` (real run
+against a local mock endpoint, abridged — the 10 unchanged probes follow
+the same pattern):
 
 ```
 modeldrift report: demo-model
-endpoint: http://127.0.0.1:36843/v1
+endpoint: http://127.0.0.1:PORT/v1
 probe set: 9d548916fb51
 drift index: 9.09 (1 of 11 probes changed)
+uncertainty: 95% interval 1.6-37.7 on 11 comparable probe(s) (Wilson; few probes = wide interval)
 probes: 1 changed, 10 unchanged, 0 errored, 11 total
 DRIFT ALERT: index exceeds threshold 0.0
-  CHANGED math-1 (exact output differs)
+  CHANGED math-1 (exact output differs; CONFIRMED: 0 of 5 fresh sample(s) still match the baseline (null rate 0.8, alpha 0.05), p<=0.019581)
     --- baseline
     +++ current
     @@ -1 +1 @@
     -42
     +43
   UNCHANGED fact-1 (exact output matches)
-  UNCHANGED logic-1 (exact output matches)
   UNCHANGED json-1 (all 2 field(s) match)
-  ... (7 more unchanged: fact-2, json-2, explain-1, summarize-1,
-       refusal-1, code-1, instruction-1)
+  ... (8 more unchanged)
+usage: 27 request(s) sent (retries included); endpoint reported no token usage
 ```
+
+(The `usage:` line goes to stderr.) Note the interval: one changed probe
+out of eleven is an index of 9.09, but the honest 95% range is about 2 to
+38 — eleven probes cannot pin the number down, and the report says so.
 
 Exit code 1 (drift alert). With `--drift-threshold 50`, the same
 run exits 0 — the probe lines and the index are unchanged, but
@@ -223,7 +251,7 @@ drift that matters.
 
 - `exact` — normalized strings equal (whitespace-insensitive).
 - `similarity` — difflib ratio on normalized text vs a threshold
-  (default 0.90); very long outputs fall back to token Jaccard.
+  (default 0.90); over 5,000 characters it compares word-by-word, over 20,000 it falls back to token Jaccard.
 - `contains` — an expected substring is present in the output.
 - `not_contains` — a forbidden substring is absent from the
   output. Absolute rule, not comparative: the baseline command
@@ -252,6 +280,137 @@ stripped before `fields` comparison on baseline, current, and
 stability paths alike — a formatting habit is not drift.
 Similarity thresholds were NOT lowered in v0.3.0: lowering them
 would trade false greens for false reds.
+
+## Telling drift from noise (v0.4.0)
+
+Providers are nondeterministic even at temperature 0, so a first-pass
+CHANGED verdict (2 of 3 samples differ) is sometimes just luck. Three
+tools, all opt-in, all exact (no machine learning, no embeddings):
+
+- **`--confirm-samples M`** re-tests probes that look changed with M
+  FRESH samples (the originals are not reused — they were selected for
+  looking different) and runs a one-sided exact binomial test against
+  the baseline's own reproduction rate (Laplace-smoothed: three agreeing
+  baseline samples mean 0.8, not 1.0). Replicates -> CONFIRMED, keeps
+  alerting. Does not replicate -> UNCONFIRMED: listed loudly, excluded
+  from the index like UNSTABLE. If errors or `--max-requests` leave too
+  few fresh samples the probe stays CHANGED (fail closed). Sampling
+  stops as soon as the outcome cannot change (property-tested to equal
+  the fixed-M decision). `report` replays stored confirmations.
+- **`--confirm-scope suspect`** also re-tests probes that passed with
+  dissenting samples or had no consensus; a confirmed one is promoted to
+  CHANGED. This is what keeps power against partial drift.
+- **`--baseline-samples N`** draws N samples per probe for the baseline
+  only. The baseline is judged against forever, so an unlucky draw there
+  produces false alarms every week; paying once for 9 samples removes
+  most of them. It does not change the probe-set hash.
+
+Every report also carries a 95% Wilson interval on the index, because
+"1 of 11 probes changed" is a much weaker statement than "9.09".
+
+## Benchmark (simulated, re-runnable, $0)
+
+`python benchmarks/simulate.py --trials 1000 --seed 7` runs the real
+modeldrift code path (sampling -> consensus -> comparison -> index ->
+alert, plus confirmation) against a seeded mock provider, 1000 trials
+per row; results are committed in `benchmarks/results.json`. **This is a
+simulation of the monitor under a stated noise model, not a measurement
+of any real provider.** Model: each sample returns the true answer
+except, with probability q, a single alternative answer (the worst case
+for majority voting); drift = probes whose answer changes; baseline is
+re-recorded until stable, like a user would. Alert = index > 0, the
+shipped default threshold. "Calls" = requests per check.
+
+| q (noise) | scenario | v0.3.0 default | v0.4.0 `--early-stop` | v0.4.0 recommended* |
+| --- | --- | --- | --- | --- |
+| 0.02 | no drift: false alerts | 1.4% | 1.5% | 0.0% |
+| 0.05 | no drift: false alerts | 13.1% | 13.4% | 0.0% |
+| 0.10 | no drift: false alerts | 46.6% | 44.5% | 3.7% |
+| 0.05 | 1 probe fully drifted: detected | 100% | 100% | 100% |
+| 0.05 | 2 probes half-drifted: detected | 76.9% | 78.0% | 79.9% |
+| 0.10 | 2 probes half-drifted: detected | 87.8%** | 84.9%** | 82.1% |
+| any | calls per check, no drift | 33 | 22-24 | 25-37 |
+
+\* `--baseline-samples 9 --early-stop --confirm-samples 9 --confirm-scope suspect`.
+\*\* inflated by false alerts (46.6% of the no-drift runs at this noise level also alert).
+
+Reading it honestly: false alerts fall from 13-47% to 0-4% at the same
+detection power, for roughly the same number of calls. Confirmation
+WITHOUT a bigger baseline or `suspect` scope lowers power against partial
+drift (42-57% in `results.json`, row `confirm`) — that is a real
+trade-off of any two-stage test, which is why the recommended settings
+combine all three. `--early-stop` alone cuts calls about 30% at identical
+verdicts. Partial drift of only half the samples is hard for any 3-sample
+monitor; more samples (`--confirm-samples 15`) buy more power at more cost.
+
+## Cost visibility
+
+`modeldrift estimate` prints exact request counts and a rough token
+ceiling without sending anything; `--price-in/--price-out` (USD per 1M
+tokens, your numbers) turns it into a dollar ceiling. After every
+baseline/check a `usage:` line (stderr) reports requests actually sent
+and endpoint-reported tokens. `--max-requests N` refuses BEFORE sending
+if the first-stage plan exceeds N and caps confirmation calls.
+Token estimates are chars/4 (rough); the output side assumes every call
+hits `max_tokens` (a ceiling). Retries (HTTP 429/502/503/504 only, never
+500) count as requests sent but are unbilled by most providers.
+
+## Hardening
+
+- Redirects are never followed (urllib would forward the bearer key to
+  the redirect target); response bodies over 8 MiB are refused; a key is
+  refused over cleartext `http://` to a non-loopback host unless
+  `--allow-insecure-http`.
+- Everything a model or endpoint sends back is escaped before display:
+  ANSI/control characters, carriage returns, bidi and zero-width
+  characters become visible `\x1b` / `\u202e` escapes, and embedded
+  newlines cannot forge report lines. JSON output was already escaped.
+- Deeply nested model JSON (`[[[[...`) is a CHANGED verdict, not a crash.
+- Baseline/run/index writes are atomic (temp file + fsync + rename) and
+  the index update runs under a lock (`<index>.lock`), so a killed cron
+  job or two overlapping runs cannot corrupt or lose history.
+- Long outputs (> 5,000 characters) are compared word-by-word instead of
+  character-by-character (a 20,000-character pair took ~17 s before).
+- Informational signals (never in the index, never flip a verdict): the
+  provider-reported model string changed since baseline, an answer was
+  cut off by `max_tokens`, median answer length shifted by > 1.5x.
+
+## How it compares
+
+Checked 2026-11-07 unless marked **unverified** (not run or not read in
+full). Nothing here is a claim that the others are worse tools — they
+are mostly built for a different job (testing YOUR prompts or tracing
+YOUR traffic), which is the point of the table.
+
+| | modeldrift 0.4.0 | promptfoo 0.125.1 | OpenAI Evals | Arize Phoenix | Braintrust / LangSmith |
+| --- | --- | --- | --- | --- | --- |
+| Install (measured) | stdlib only, 0 deps, ~0.15 MB, `--version` in 0.11 s | `npm install`: 617 packages, 734 MB, `--version` 2.3 s | Python framework, needs an OpenAI key; README warns of API costs | Python/OTel platform, self-host or cloud | hosted accounts; **unverified** |
+| Built-in provider-drift job | fixed standard probe set + stored baseline + weekly index | none: `eval` runs your config; `--repeat N` reports "repeat stability" (verified from `--help` and a run) | none found in README (**unverified** beyond README) | tracing + evals; drift features **unverified** | **unverified** |
+| Baseline stored and compared | yes (hash-pinned) | not in `promptfoo --help` commands | no | no | **unverified** |
+| Noise handling | majority of N, UNSTABLE, exact confirmation test, CI | repeat + stability count | n/a | n/a | **unverified** |
+| CI exit code | 0 / 1 / 2 | via its CI docs (**unverified**) | n/a | n/a | **unverified** |
+| Cost controls | `estimate`, `--max-requests`, early stop | concurrency/delay flags | none seen | n/a | **unverified** |
+
+Sources: promptfoo installed and run locally (npm, version above);
+README pages at github.com/promptfoo/promptfoo, github.com/openai/evals,
+github.com/Arize-ai/phoenix, github.com/confident-ai/deepeval (DeepEval
+mentions "prevent prompt drifting" for your own prompts; its hosted
+monitor is a separate product). The case for the whole category is the
+public study Chen, Zaharia and Zou, "How is ChatGPT's behavior changing
+over time?", arXiv:2307.09009 (GPT-4 prime-vs-composite accuracy 84% in
+March 2023 vs 51% in June 2023) — a one-off study, not a tool you can run
+weekly. Braintrust and LangSmith were not examined (hosted, account
+required). Pricing and feature claims for any hosted product need
+checking against their current docs.
+
+## What v0.4.0 adds (summary)
+
+See CHANGELOG.md. New: confirmation resampling (`--confirm-samples`,
+`--alpha`, `--confirm-scope`), `--baseline-samples`, `--early-stop`,
+95% interval on the index, `estimate`, `--max-requests`, price flags,
+usage line, retry/backoff, redirect/size/cleartext guards, output
+escaping, atomic writes + locking, provider-reported model-string /
+truncation / length signals, the committed simulation benchmark.
 
 ## Keys, privacy, $0
 
@@ -333,7 +492,7 @@ numbers. v0.3.0 puts it in place without building the service:
 Nothing in v0.3.0 sends anything anywhere. The hosted service,
 the submission protocol, and the data policy are a later build.
 
-## What v0.3.0 does NOT do
+## What v0.4.0 does NOT do
 
 - Hosted PUBLIC drift index / cross-customer probe data (see
   above — the bridge is built, the service is not).
@@ -341,6 +500,13 @@ the submission protocol, and the data policy are a later build.
 - Dashboards, built schedulers, or alert integrations (email,
   Slack, webhooks) — the gate is a CLI exit code + report; wire it
   into your existing alerting.
+- Prove drift with 3 samples. A statistical test needs more data than
+  the default design collects; that is exactly what confirmation spends
+  (a few extra calls on suspicious probes only). With 11 probes the index
+  has a wide interval (see the report line) — add probes for a tighter one.
+- Measure anything about a real provider in its benchmark: the committed
+  benchmark is a simulation of the monitor, and no live paid provider
+  was called in building v0.4.0 (tests and demos use local mock servers).
 - Parallel probing (sequential by design, to avoid provider rate
   limits) or multi-model comparison in one run (one model per
   baseline, by design).

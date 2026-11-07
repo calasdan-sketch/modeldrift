@@ -12,9 +12,10 @@ Baseline files store probe OUTPUTS (model text), never API keys.
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime, timezone
 from pathlib import Path
+
+from .fsio import atomic_write_text
 
 FORMAT_VERSION = 1
 
@@ -30,9 +31,7 @@ def _utcnow() -> str:
 def _write_json(path: Path, doc: dict) -> None:
     # Baselines and runs hold model outputs (potentially sensitive
     # eval text); they are written owner-only, whatever the umask.
-    path.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n",
-                    encoding="utf-8")
-    os.chmod(path, 0o600)
+    atomic_write_text(path, json.dumps(doc, indent=2, sort_keys=True) + "\n")
 
 
 def _read_json(path: Path, what: str) -> dict:
@@ -67,6 +66,10 @@ def build_baseline(model: str, endpoint: str, probe_set_hash: str,
             entry["system_fingerprint"] = r["system_fingerprint"]
         if r.get("output_length") is not None:
             entry["output_length"] = r["output_length"]
+        if r.get("resolved_model"):
+            entry["resolved_model"] = r["resolved_model"]
+        if r.get("finish_reason"):
+            entry["finish_reason"] = r["finish_reason"]
         entries.append(entry)
     return {
         "format_version": FORMAT_VERSION,
@@ -139,9 +142,13 @@ def check_identity(baseline: dict, model: str, endpoint: str,
 
 
 def build_run(model: str, endpoint: str, probe_set_hash: str,
-              results: list[dict]) -> dict:
-    """Build a last-run document (outputs + errors, for `report`)."""
-    return {
+              results: list[dict], confirmation: dict | None = None) -> dict:
+    """Build a last-run document (outputs + errors, for `report`).
+
+    `confirmation` ({"scope", "alpha", "samples", "results"}) is
+    stored so `report` can replay confirmed / unconfirmed verdicts
+    without calling the endpoint."""
+    doc = {
         "format_version": FORMAT_VERSION,
         "model": model,
         "endpoint": endpoint.rstrip("/"),
@@ -149,6 +156,9 @@ def build_run(model: str, endpoint: str, probe_set_hash: str,
         "recorded_at": _utcnow(),
         "results": results,
     }
+    if confirmation:
+        doc["confirmation"] = confirmation
+    return doc
 
 
 def write_run(path: str | Path, run: dict) -> None:

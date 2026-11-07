@@ -7,6 +7,7 @@ Commands:
   check     re-run, compare, report drift; the gate/alert
   report    re-render the last check from stored files (no endpoint call)
   index     show the local weekly index (one number per model per week)
+  estimate  print request/token counts and a cost ceiling (makes no request)
 
 Exit codes: 0 ok / no drift alert, 1 drift alert (check only),
 2 usage error, endpoint error, or no verdict possible.
@@ -37,6 +38,8 @@ from pathlib import Path
 from . import __version__
 from . import baseline as basemod
 from . import compare as comparemod
+from . import confirm as confirmmod
+from . import cost as costmod
 from . import report as reportmod
 from .client import (
     EndpointError,
@@ -47,6 +50,7 @@ from .client import (
 )
 from .compare import _strip_json_fence, index_exceeds, normalize
 from .probes import EXAMPLE_PROBES, ProbeError, load_probe_set
+from .textsafe import safe_text
 
 DEFAULT_PROBES = "./modeldrift-probes.json"
 DEFAULT_BASELINE = "./modeldrift-baseline.json"
@@ -59,7 +63,7 @@ DEFAULT_DRIFT_THRESHOLD = 0.0
 
 
 def _fail(message: str) -> int:
-    print(f"modeldrift: error: {message}", file=sys.stderr)
+    print(f"modeldrift: error: {safe_text(message)}", file=sys.stderr)
     return 2
 
 
@@ -73,14 +77,18 @@ def _load_probes(path: str):
 
 def _build_client(args) -> OpenAIClient | None:
     try:
-        key = resolve_api_key(args.endpoint, args.api_key_env)
+        key = resolve_api_key(
+            args.endpoint, args.api_key_env,
+            allow_insecure=getattr(args, "allow_insecure_http", False))
     except EndpointError as e:
-        print(f"modeldrift: error: {e}", file=sys.stderr)
+        print(f"modeldrift: error: {safe_text(e)}", file=sys.stderr)
         return None
-    return OpenAIClient(args.endpoint, key, timeout=args.timeout)
+    return OpenAIClient(args.endpoint, key, timeout=args.timeout,
+                        retries=getattr(args, "retries", 2))
 
 
-def _run_or_fail(client: OpenAIClient, model: str, probes: list[dict]):
+def _run_or_fail(client: OpenAIClient, model: str, probes: list[dict],
+                 early_stop: bool = False):
     """Run probes; return (raw_results, full_failures).
 
     Raw results carry samples + per-attempt errors. A probe counts
@@ -88,7 +96,7 @@ def _run_or_fail(client: OpenAIClient, model: str, probes: list[dict]):
     failures still yield a consensus (noted loudly, not hidden).
     Full failures are errors, never drift.
     """
-    results = run_probes(client, model, probes)
+    results = run_probes(client, model, probes, early_stop=early_stop)
     failures = []
     for r in results:
         if not r.get("samples"):
@@ -170,6 +178,109 @@ def _warn_partial_errors(results: list[dict]) -> None:
             )
 
 
+def _validate_run_options(args) -> int | None:
+    """Range-check the cost / confirmation knobs. Exit code or None."""
+    cs = getattr(args, "confirm_samples", 0)
+    if not 0 <= cs <= confirmmod.MAX_CONFIRM_SAMPLES:
+        return _fail("--confirm-samples must be between 0 and "
+                     f"{confirmmod.MAX_CONFIRM_SAMPLES}")
+    if 0 < cs < confirmmod.MIN_CONFIRM_SAMPLES:
+        return _fail("--confirm-samples must be 0 (off) or at least "
+                     f"{confirmmod.MIN_CONFIRM_SAMPLES}: fewer cannot "
+                     "support a test")
+    alpha = getattr(args, "alpha", confirmmod.DEFAULT_ALPHA)
+    if not 0 < alpha <= 0.5:
+        return _fail("--alpha must be in (0, 0.5]")
+    bs = getattr(args, "baseline_samples", None)
+    if bs is not None and not 1 <= bs <= 30:
+        return _fail("--baseline-samples must be between 1 and 30")
+    mr = getattr(args, "max_requests", None)
+    if mr is not None and mr < 1:
+        return _fail("--max-requests must be at least 1")
+    for name in ("price_in", "price_out"):
+        v = getattr(args, name, None)
+        if v is not None and (v != v or v < 0 or v == float("inf")):
+            return _fail(f"--{name.replace('_', '-')} must be a "
+                         "non-negative number (USD per 1M tokens)")
+    if (getattr(args, "retries", 0) or 0) < 0 or \
+            (getattr(args, "retries", 0) or 0) > 10:
+        return _fail("--retries must be between 0 and 10")
+    return None
+
+
+def _budget_gate(args, planned: int) -> int | None:
+    """Refuse BEFORE any call when the first-stage plan exceeds
+    --max-requests (fail closed). Returns exit code or None."""
+    mr = getattr(args, "max_requests", None)
+    if mr is not None and planned > mr:
+        return _fail(
+            f"plan needs {planned} request(s) but --max-requests is "
+            f"{mr}; nothing was sent (raise the cap, lower samples, "
+            "or use --early-stop)")
+    return None
+
+
+def _signals(baseline: dict, resolved: list[dict], probes: list[dict]
+             ) -> list[str]:
+    """Informational drift signals that are NOT in the index and
+    never flip a verdict: provider-reported model string changed,
+    truncation, and a shift in output length. Printed to stderr and
+    included in --json."""
+    out: list[str] = []
+    base_by_id = {r["probe_id"]: r for r in baseline.get("results", [])}
+    ratios = []
+    for entry in resolved:
+        base = base_by_id.get(entry["probe_id"])
+        if not base or "error" in entry:
+            continue
+        old, new = base.get("resolved_model"), entry.get("resolved_model")
+        if old and new and old != new:
+            out.append(
+                f"provider-reported model string changed for probe "
+                f"{entry['probe_id']!r}: {old!r} -> {new!r} (the alias "
+                "may now point at a different snapshot)")
+        if entry.get("finish_reason") == "length":
+            out.append(
+                f"probe {entry['probe_id']!r} was cut off by max_tokens "
+                "(finish_reason=length): a truncated answer makes the "
+                "comparison unreliable; raise max_tokens in the probe "
+                "file and re-baseline")
+        bl, cl = base.get("output_length"), entry.get("output_length")
+        if bl and cl:
+            ratios.append(cl / bl)
+    if len(ratios) >= 3:
+        ratios.sort()
+        med = ratios[len(ratios) // 2]
+        if med > 1.5 or med < 1 / 1.5:
+            out.append(
+                f"median answer length is {med:.2f}x the baseline's "
+                "(verbosity shift; informational, not in the index)")
+    return out
+
+
+def cmd_estimate(args) -> int:
+    loaded = _load_probes(args.probes)
+    if loaded[0] is None:
+        return _fail(loaded[1])
+    bad = _validate_run_options(args)
+    if bad is not None:
+        return bad
+    plan = costmod.plan(
+        loaded[0]["probes"], early_stop=args.early_stop,
+        confirm_samples=args.confirm_samples,
+        baseline_samples=args.baseline_samples)
+    if args.json:
+        cost = costmod.dollars(plan["check_tokens_in_est"],
+                               plan["check_tokens_out_max"],
+                               args.price_in, args.price_out)
+        print(json.dumps({"plan": plan, "check_cost_ceiling_usd": cost},
+                         indent=2))
+    else:
+        print(costmod.render_plan(plan, args.price_in, args.price_out),
+              end="")
+    return 0
+
+
 def cmd_init(args) -> int:
     path = Path(args.probes)
     if path.exists() and not args.force:
@@ -189,6 +300,12 @@ def cmd_probe(args) -> int:
     if loaded[0] is None:
         return _fail(loaded[1])
     probe_set = loaded[0]
+    bad = _validate_run_options(args)
+    if bad is not None:
+        return bad
+    gate = _budget_gate(args, sum(p["samples"] for p in probe_set["probes"]))
+    if gate is not None:
+        return gate
     client = _build_client(args)
     if client is None:
         return 2
@@ -202,18 +319,20 @@ def cmd_probe(args) -> int:
         }, indent=2))
     else:
         for entry in resolved:
+            pid = safe_text(entry["probe_id"])
             if "error" in entry:
-                print(f"--- {entry['probe_id']} ---\nERROR: {entry['error']}")
+                print(f"--- {pid} ---\nERROR: {safe_text(entry['error'])}")
             elif entry.get("stable") is False:
-                print(f"--- {entry['probe_id']} ---\n"
+                print(f"--- {pid} ---\n"
                       f"UNSTABLE: samples disagree — no consensus\n"
-                      f"{entry['output']}")
+                      f"{safe_text(entry['output'])}")
             else:
-                print(f"--- {entry['probe_id']} ---\n{entry['output']}")
+                print(f"--- {pid} ---\n{safe_text(entry['output'])}")
     _warn_partial_errors(results)
     if failures:
         for pid, msg in failures:
-            print(f"modeldrift: error: probe {pid}: {msg}", file=sys.stderr)
+            print(f"modeldrift: error: probe {safe_text(pid)}: "
+                  f"{safe_text(msg)}", file=sys.stderr)
         return 2
     return 0
 
@@ -223,16 +342,32 @@ def cmd_baseline(args) -> int:
     if loaded[0] is None:
         return _fail(loaded[1])
     probe_set = loaded[0]
+    bad = _validate_run_options(args)
+    if bad is not None:
+        return bad
     _warn_single_sample_probes(probe_set["probes"])
+    # A bigger BASELINE sample is the cheapest accuracy there is:
+    # it is paid once, and every later check is judged against it.
+    # The probe-set hash is untouched (it covers the check design).
+    run_probe_list = probe_set["probes"]
+    if args.baseline_samples:
+        run_probe_list = [dict(p, samples=args.baseline_samples)
+                          for p in run_probe_list]
+    planned = sum(p["samples"] for p in run_probe_list)
+    gate = _budget_gate(args, planned)
+    if gate is not None:
+        return gate
     client = _build_client(args)
     if client is None:
         return 2
-    results, failures = _run_or_fail(client, args.model, probe_set["probes"])
+    results, failures = _run_or_fail(client, args.model, run_probe_list,
+                                     early_stop=args.early_stop)
     if failures:
         for pid, msg in failures:
-            print(f"modeldrift: error: probe {pid}: {msg}", file=sys.stderr)
+            print(f"modeldrift: error: probe {safe_text(pid)}: "
+                  f"{safe_text(msg)}", file=sys.stderr)
         return _fail("refusing to write a partial baseline (endpoint errors)")
-    resolved = comparemod.resolve_run_entries(probe_set["probes"], results)
+    resolved = comparemod.resolve_run_entries(run_probe_list, results)
     unstable = [e["probe_id"] for e in resolved if e.get("stable") is False]
     if unstable:
         return _fail(
@@ -273,7 +408,7 @@ def cmd_baseline(args) -> int:
                 )
         elif mtype == "fields":
             try:
-                doc = json.loads(_strip_json_fence(entry["output"]))
+                doc = comparemod.loads_json(_strip_json_fence(entry["output"]))
             except json.JSONDecodeError:
                 return _fail(
                     f"probe {entry['probe_id']!r} is a misconfigured "
@@ -305,19 +440,27 @@ def cmd_baseline(args) -> int:
         basemod.write_baseline(args.baseline, baseline, force=args.force)
     except basemod.BaselineError as e:
         return _fail(str(e))
+    for e in resolved:
+        if e.get("finish_reason") == "length":
+            print(f"modeldrift: warning: probe {safe_text(e['probe_id'])!r} "
+                  "was cut off by max_tokens (finish_reason=length) — "
+                  "its baseline is a truncated answer", file=sys.stderr)
+    usage = costmod.render_usage(client, args.price_in, args.price_out)
     if args.json:
         print(json.dumps({
             "baseline": args.baseline, "model": args.model,
             "endpoint": display_endpoint.rstrip("/"),
             "probe_set_hash": probe_set["hash"],
             "probes": len(resolved),
+            "requests": client.request_count,
         }, indent=2))
     else:
         print(
             f"baseline written: {args.baseline} "
-            f"({len(resolved)} probes, model {args.model}, "
+            f"({len(resolved)} probes, model {safe_text(args.model)}, "
             f"probe set {probe_set['hash'][:12]})"
         )
+        print(usage, file=sys.stderr)
     return 0
 
 
@@ -342,6 +485,9 @@ def cmd_check(args) -> int:
     if threshold_error is not None:
         return threshold_error
     probe_set = loaded[0]
+    bad = _validate_run_options(args)
+    if bad is not None:
+        return bad
     _warn_single_sample_probes(probe_set["probes"])
     display_endpoint = sanitize_endpoint(args.endpoint)
     try:
@@ -351,18 +497,55 @@ def cmd_check(args) -> int:
         )
     except basemod.BaselineError as e:
         return _fail(str(e))
+    first_stage = sum(p["samples"] for p in probe_set["probes"])
+    gate = _budget_gate(args, first_stage)
+    if gate is not None:
+        return gate
     client = _build_client(args)
     if client is None:
         return 2
-    results, _failures = _run_or_fail(client, args.model, probe_set["probes"])
+    results, _failures = _run_or_fail(client, args.model, probe_set["probes"],
+                                      early_stop=args.early_stop)
     resolved = comparemod.resolve_run_entries(probe_set["probes"], results)
     comparisons = comparemod.compare_all(
         probe_set["probes"], baseline["results"], resolved
     )
+    confirmation_doc = None
+    if args.confirm_samples:
+        budget = None
+        if args.max_requests is not None:
+            budget = max(0, args.max_requests - client.request_count)
+        _calls, conf_results = confirmmod.confirm_all(
+            client, args.model, probe_set["probes"], comparisons,
+            baseline["results"], args.confirm_samples, args.alpha,
+            args.confirm_scope, max_calls=budget)
+        confirmation_doc = {
+            "scope": args.confirm_scope, "alpha": args.alpha,
+            "samples": args.confirm_samples, "results": conf_results,
+        }
     exit_code, index_info, alert = _verdict_and_report(
         args, probe_set, baseline, comparisons
     )
     _warn_fingerprint_changes(baseline, resolved)
+    signals = _signals(baseline, resolved, probe_set["probes"])
+    for note in signals:
+        print(f"modeldrift: warning: {safe_text(note)}", file=sys.stderr)
+    usage_line = costmod.render_usage(client, args.price_in, args.price_out)
+    extras = {
+        "requests": client.request_count,
+        "tokens_reported": dict(client.tokens),
+        "signals": signals,
+    }
+    if confirmation_doc:
+        extras["confirmation"] = confirmation_doc
+    if not args.confirm_samples and any(
+            c["verdict"] == "CHANGED" for c in comparisons):
+        print("modeldrift: note: a CHANGED verdict rests on only "
+              f"{min(p['samples'] for p in probe_set['probes'])}+ samples "
+              "per probe; add --confirm-samples 9 to re-test changed "
+              "probes with fresh samples and tell drift from noise "
+              "(costs extra calls ONLY for probes that look changed)",
+              file=sys.stderr)
     # COVERAGE FLOOR: a verdict computed from less than half the
     # probes is not a verdict — it is a guess with a number on
     # it. Below 50% comparable, exit 2 ("no verdict: low
@@ -381,13 +564,14 @@ def cmd_check(args) -> int:
             print(json.dumps(reportmod.render_json(
                 args.model, display_endpoint.rstrip("/"), index_info,
                 comparisons, args.drift_threshold, probe_set["hash"],
-                False,
+                False, extras,
             ), indent=2))
         else:
             print(reportmod.render_text(
                 args.model, display_endpoint.rstrip("/"), index_info,
                 comparisons, args.drift_threshold, probe_set["hash"],
             ), end="")
+            print(usage_line, file=sys.stderr)
         if low_coverage:
             print(
                 "modeldrift: error: no verdict: low coverage "
@@ -411,7 +595,8 @@ def cmd_check(args) -> int:
     # was already written; the verdict is printed nowhere — fix
     # the index file and re-run).
     run = basemod.build_run(
-        args.model, display_endpoint, probe_set["hash"], results
+        args.model, display_endpoint, probe_set["hash"], results,
+        confirmation=confirmation_doc,
     )
     basemod.write_run(args.run_file, run)
     try:
@@ -426,12 +611,14 @@ def cmd_check(args) -> int:
         print(json.dumps(reportmod.render_json(
             args.model, display_endpoint.rstrip("/"), index_info,
             comparisons, args.drift_threshold, probe_set["hash"], alert,
+            extras,
         ), indent=2))
     else:
         print(reportmod.render_text(
             args.model, display_endpoint.rstrip("/"), index_info,
             comparisons, args.drift_threshold, probe_set["hash"],
         ), end="")
+        print(usage_line, file=sys.stderr)
     return exit_code
 
 
@@ -478,6 +665,13 @@ def cmd_report(args) -> int:
     comparisons = comparemod.compare_all(
         probe_set["probes"], baseline["results"], resolved
     )
+    stored = run.get("confirmation")
+    if isinstance(stored, dict) and isinstance(stored.get("results"), dict):
+        alpha = stored.get("alpha", confirmmod.DEFAULT_ALPHA)
+        for comp in comparisons:
+            res = stored["results"].get(comp["probe_id"])
+            if isinstance(res, dict):
+                confirmmod.apply_confirmation(comp, res, alpha)
     index_info = comparemod.compute_index(comparisons)
     alert = (
         index_info["index"] is not None
@@ -513,6 +707,16 @@ def cmd_index(args) -> int:
     return 0
 
 
+def _price_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--price-in", type=float, default=None, metavar="USD_PER_1M",
+        help="your input price, USD per 1M tokens (modeldrift ships no "
+        "price table); with --price-out enables dollar figures")
+    parser.add_argument(
+        "--price-out", type=float, default=None, metavar="USD_PER_1M",
+        help="your output price, USD per 1M tokens")
+
+
 def _common_endpoint(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--probes", default=DEFAULT_PROBES)
     parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT)
@@ -520,6 +724,23 @@ def _common_endpoint(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--api-key-env", default=DEFAULT_API_KEY_ENV)
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--retries", type=int, default=2,
+        help="retries for HTTP 429/502/503/504 only (honours "
+        "Retry-After, max 30 s each); 0 disables. Default 2")
+    parser.add_argument(
+        "--allow-insecure-http", action="store_true",
+        help="allow sending the API key over cleartext http:// to a "
+        "non-loopback host (refused by default)")
+    parser.add_argument(
+        "--max-requests", type=int, default=None, metavar="N",
+        help="hard cap on requests this command may send; refuses "
+        "BEFORE sending if the plan exceeds it")
+    parser.add_argument(
+        "--early-stop", action="store_true",
+        help="stop sampling a probe once a majority of its samples "
+        "agree: identical verdicts, fewer billed calls")
+    _price_args(parser)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -544,6 +765,11 @@ def build_parser() -> argparse.ArgumentParser:
     _common_endpoint(p_base)
     p_base.add_argument("--baseline", default=DEFAULT_BASELINE)
     p_base.add_argument("--force", action="store_true")
+    p_base.add_argument(
+        "--baseline-samples", type=int, default=None, metavar="N",
+        help="draw N samples per probe for the baseline only (1-30). "
+        "A one-time cost that makes every later check more reliable; "
+        "does not change the probe-set hash")
     p_base.set_defaults(func=cmd_baseline)
 
     p_check = sub.add_parser("check", help="re-run, compare, report drift")
@@ -556,7 +782,32 @@ def build_parser() -> argparse.ArgumentParser:
                          help="alert when the drift INDEX (0-100) exceeds "
                          "this; probe sensitivity lives in the probe "
                          "file's similarity thresholds, not here")
+    p_check.add_argument(
+        "--confirm-samples", type=int, default=0, metavar="M",
+        help="re-test probes that look changed with M FRESH samples "
+        "(0 = off; 9 recommended) and alert only if the change "
+        "replicates; costs extra calls only for changed probes")
+    p_check.add_argument(
+        "--alpha", type=float, default=confirmmod.DEFAULT_ALPHA,
+        help="significance level of the confirmation test "
+        "(default 0.05)")
+    p_check.add_argument(
+        "--confirm-scope", choices=confirmmod.SCOPES, default="changed",
+        help="'changed' re-tests CHANGED probes (cheapest); 'suspect' "
+        "also re-tests probes that passed with dissent or had no "
+        "consensus (more power against partial drift, more calls)")
     p_check.set_defaults(func=cmd_check)
+
+    p_est = sub.add_parser(
+        "estimate", help="print request/token counts and a cost "
+        "ceiling; makes no request")
+    p_est.add_argument("--probes", default=DEFAULT_PROBES)
+    p_est.add_argument("--early-stop", action="store_true")
+    p_est.add_argument("--confirm-samples", type=int, default=0)
+    p_est.add_argument("--baseline-samples", type=int, default=None)
+    p_est.add_argument("--json", action="store_true")
+    _price_args(p_est)
+    p_est.set_defaults(func=cmd_estimate)
 
     p_report = sub.add_parser(
         "report", help="re-render the last check (no endpoint call)"

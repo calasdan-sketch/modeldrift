@@ -10,12 +10,13 @@ drift index (cross-customer probe data) is the long game, not v1.
 from __future__ import annotations
 
 import json
-import os
 from datetime import date, timedelta
 from pathlib import Path
 
 from .baseline import FORMAT_VERSION
 from .compare import index_exceeds
+from .fsio import atomic_write_text, file_lock
+from .textsafe import safe_text
 
 
 class CorruptIndexError(ValueError):
@@ -26,6 +27,13 @@ def week_monday(day: date | None = None) -> str:
     """ISO week Monday (YYYY-MM-DD) for the given day (default today)."""
     day = day or date.today()
     return (day - timedelta(days=day.weekday())).isoformat()
+
+
+def _u(text: object) -> str:
+    """Untrusted text for a report line: control/bidi escaped, and
+    any embedded newline turned into an indented continuation so
+    model output can never forge a verdict line of its own."""
+    return safe_text(text).replace("\n", "\n      | ")
 
 
 def render_text(model: str, endpoint: str, index_info: dict,
@@ -46,12 +54,20 @@ def render_text(model: str, endpoint: str, index_info: dict,
             f"({index_info['changed']} of {index_info['comparable']} "
             f"probes changed)"
         )
+    if index_info.get("ci_low") is not None:
+        lines.append(
+            f"uncertainty: 95% interval {index_info['ci_low']:.1f}"
+            f"-{index_info['ci_high']:.1f} on {index_info['comparable']} "
+            "comparable probe(s) (Wilson; few probes = wide interval)"
+        )
     unstable = index_info.get("unstable", 0)
+    unconfirmed = index_info.get("unconfirmed", 0)
     lines.append(
         f"probes: {index_info['changed']} changed, "
         f"{index_info['unchanged']} unchanged, "
         f"{index_info['errors']} errored, "
         + (f"{unstable} unstable, " if unstable else "")
+        + (f"{unconfirmed} unconfirmed, " if unconfirmed else "")
         + f"{index_info['total']} total"
     )
     # Alert test on the full-precision index (see compare:
@@ -63,28 +79,33 @@ def render_text(model: str, endpoint: str, index_info: dict,
     elif index_info["index"] is not None:
         lines.append(f"no drift alert (threshold {drift_threshold})")
     for comp in comparisons:
-        pid, verdict = comp["probe_id"], comp["verdict"]
+        pid, verdict = _u(comp["probe_id"]), comp["verdict"]
         if verdict == "UNCHANGED":
-            lines.append(f"  UNCHANGED {pid} ({comp['detail']})")
+            lines.append(f"  UNCHANGED {pid} ({_u(comp['detail'])})")
         elif verdict == "ERROR":
-            lines.append(f"  ERROR {pid}: {comp['detail']}")
+            lines.append(f"  ERROR {pid}: {_u(comp['detail'])}")
         elif verdict == "UNSTABLE":
-            lines.append(f"  UNSTABLE {pid}: {comp['detail']}")
+            lines.append(f"  UNSTABLE {pid}: {_u(comp['detail'])}")
+        elif verdict == "UNCONFIRMED":
+            lines.append(f"  UNCONFIRMED {pid}: {_u(comp['detail'])}")
         else:
-            lines.append(f"  CHANGED {pid} ({comp['detail']})")
+            lines.append(f"  CHANGED {pid} ({_u(comp['detail'])})")
             for diff_line in comp["diff"]:
                 lines.append(f"    {diff_line}")
             if not comp["diff"]:
-                lines.append(f"    baseline: {comp['baseline']}")
-                lines.append(f"    current:  {comp['current']}")
-    return "\n".join(lines) + "\n"
+                lines.append(f"    baseline: {_u(comp['baseline'])}")
+                lines.append(f"    current:  {_u(comp['current'])}")
+    # Every line may carry model output or endpoint text: escape
+    # terminal control / bidi / invisible characters before display.
+    return "\n".join(safe_text(line) for line in lines) + "\n"
 
 
 def render_json(model: str, endpoint: str, index_info: dict,
                 comparisons: list[dict], drift_threshold: float,
-                probe_set_hash: str, alert: bool) -> dict:
+                probe_set_hash: str, alert: bool,
+                extras: dict | None = None) -> dict:
     """One parseable object for the whole drift verdict."""
-    return {
+    doc = {
         "model": model,
         "endpoint": endpoint,
         "probe_set_hash": probe_set_hash,
@@ -93,11 +114,16 @@ def render_json(model: str, endpoint: str, index_info: dict,
         "unchanged": index_info["unchanged"],
         "errors": index_info["errors"],
         "unstable": index_info.get("unstable", 0),
+        "unconfirmed": index_info.get("unconfirmed", 0),
+        "index_ci95": [index_info.get("ci_low"), index_info.get("ci_high")],
         "total": index_info["total"],
         "drift_threshold": drift_threshold,
         "alert": alert,
         "probes": comparisons,
     }
+    if extras:
+        doc.update(extras)
+    return doc
 
 
 def read_index(path: str | Path) -> dict:
@@ -145,6 +171,16 @@ def update_index(path: str | Path, model: str, index_info: dict,
     """
     if index_info["index"] is None:
         return None
+    # Read-modify-write under an exclusive lock + atomic replace:
+    # two overlapping cron runs cannot lose each other's entry, and
+    # a crash mid-write cannot leave a half-written (corrupt) file.
+    with file_lock(path):
+        return _update_index_locked(path, model, index_info, day,
+                                    probe_set_hash, endpoint)
+
+
+def _update_index_locked(path, model, index_info, day, probe_set_hash,
+                         endpoint):
     doc = read_index(path)
     week = week_monday(day)
     entry = {
@@ -155,7 +191,10 @@ def update_index(path: str | Path, model: str, index_info: dict,
         "unchanged": index_info["unchanged"],
         "errors": index_info["errors"],
         "unstable": index_info.get("unstable", 0),
+        "unconfirmed": index_info.get("unconfirmed", 0),
         "probes_total": index_info["total"],
+        "ci_low": index_info.get("ci_low"),
+        "ci_high": index_info.get("ci_high"),
     }
     if probe_set_hash:
         entry["probe_set_hash"] = probe_set_hash
@@ -172,11 +211,8 @@ def update_index(path: str | Path, model: str, index_info: dict,
                                 e.get("endpoint") or "",
                                 e.get("probe_set_hash") or ""))
     doc["entries"] = entries
-    p = Path(path)
-    p.write_text(
-        json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    os.chmod(p, 0o600)
+    atomic_write_text(
+        path, json.dumps(doc, indent=2, sort_keys=True) + "\n")
     return entry
 
 
@@ -196,6 +232,10 @@ def render_index_text(doc: dict) -> str:
             + (f", {e['errors']} errored" if e["errors"] else "")
             + (f", {e.get('unstable', 0)} unstable"
                if e.get("unstable", 0) else "")
+            + (f", {e.get('unconfirmed', 0)} unconfirmed"
+               if e.get("unconfirmed", 0) else "")
+            + (f"; 95% interval {e['ci_low']:.1f}-{e['ci_high']:.1f}"
+               if e.get("ci_low") is not None else "")
             + f"; probe set {short_hash}, endpoint {endpoint})"
         )
-    return "\n".join(lines) + "\n"
+    return "\n".join(safe_text(line) for line in lines) + "\n"
