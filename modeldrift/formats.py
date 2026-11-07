@@ -59,11 +59,16 @@ def surfaces_line(comparisons: list[dict]) -> str:
 
 
 def _md(text: object, limit: int = DETAIL_LIMIT) -> str:
+    """Untrusted text as an inline code span. Inside a code span
+    GitHub-flavoured Markdown does not interpret @mentions, #refs,
+    links, autolinks, HTML or emphasis, so a model answer cannot ping
+    a user or inject markup. Backticks become ' (they would end the
+    span) and pipes are escaped (they would end a table cell)."""
     s = one_line(text)
     if len(s) > limit:
         s = s[:limit] + "..."
-    return _MD_SPECIAL.sub(lambda m: f"&#{ord(m.group(1))};"
-                           if m.group(1) in "&<>@#" else "\\" + m.group(1), s)
+    s = s.replace("`", "'").replace("|", "\\|").strip()
+    return f"`{s}`" if s else "-"
 
 
 def render_markdown(model: str, endpoint: str, index_info: dict,

@@ -102,6 +102,8 @@ def test_bad_deadline_and_timeout_are_refused(tmp_path, capsys):
         assert main(["probe", "--probes", str(tmp_path / "p.json"),
                      "--endpoint", "http://127.0.0.1:9/v1", "--model", "m",
                      flag, val]) == 2
+        err = capsys.readouterr().err
+        assert flag in err, err           # refused for the right reason
 
 
 # ---------------- index keeps the worst result of the week ----------------
@@ -286,18 +288,21 @@ def test_no_history_flag_and_history_command(tmp_path, capsys):
     assert "BROKEN" in capsys.readouterr().out
 
 
-def test_broken_history_stops_check_loudly(tmp_path, capsys):
+def test_broken_history_never_swallows_the_verdict(tmp_path, capsys):
     (tmp_path / "h.jsonl").write_text("garbage\n")
-    code, out = _cycle(tmp_path, capsys, True)
+    code, out = _cycle(tmp_path, capsys, True)       # drift: stays exit 1
+    assert code == 1
+    assert "DRIFT ALERT" in out.out and "history" in out.err
+    code, out = _cycle(tmp_path, capsys, False)      # clean: exit 2
     assert code == 2
-    assert "history" in out.err
+    assert "no drift alert" in out.out and "history" in out.err
 
 
 def test_markdown_junit_and_json_formats(tmp_path, capsys):
     code, out = _cycle(tmp_path, capsys, True, ("--format", "markdown"))
     assert code == 1
     assert out.out.startswith("### modeldrift: DRIFT ALERT")
-    assert "| math-1 | CHANGED |" in out.out
+    assert "| `math-1` | CHANGED |" in out.out
     code, out = _cycle(tmp_path, capsys, True, ("--format", "junit"))
     root = ET.fromstring(out.out)
     assert root.tag == "testsuite" and root.get("failures") == "1"
@@ -337,15 +342,24 @@ def _comp(detail=HOSTILE):
 
 
 def test_markdown_cannot_ping_link_or_break_tables():
+    import re
     md = F.render_markdown("m", "e", INFO, _comp(), 0.0, "h" * 64)
-    assert "@everyone" not in md and "&#64;everyone" in md
-    assert "<img" not in md and "](http" not in md
-    assert "\x1b" not in md and "‮" not in md
+    assert "\x1b" not in md and "\u202e" not in md
+    # Everything untrusted sits inside inline code spans, where GFM
+    # does not interpret mentions, links, autolinks or HTML.
+    outside = re.sub(r"`[^`\n]*`", "", md)
+    for risky in ("@", "<", "](", "http", "www.", "#1"):
+        assert risky not in outside.replace("### modeldrift", "")
     for line in md.splitlines():
-        if line.startswith("| evil"):
+        if line.startswith("| `evil"):
             assert "\n" not in line
-            # only the 3 real column separators are unescaped pipes
             assert line.replace("\\|", "").count("|") == 4
+
+
+def test_markdown_empty_and_backtick_text_is_safe():
+    md = F.render_markdown("`; rm", "", INFO, [
+        {"probe_id": "a", "verdict": "UNCHANGED", "detail": ""}], 0.0, "h")
+    assert "``" not in md.replace("`; rm", "").replace("`'; rm`", "")
 
 
 def test_junit_is_always_wellformed():
@@ -400,3 +414,115 @@ def test_lock_fallback_without_fcntl(tmp_path, monkeypatch):
     assert not (tmp_path / "x.json.lock").exists()
     H.append(tmp_path / "h.jsonl", _rec())
     assert H.verify(tmp_path / "h.jsonl")["ok"]
+
+
+# ---------------- pass B ----------------
+
+def test_header_drip_is_abandoned_too():
+    """Headers that never finish must not hang the run either."""
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("127.0.0.1", 0))
+    s.listen(5)
+    stop = threading.Event()
+
+    def run():
+        s.settimeout(0.2)
+        while not stop.is_set():
+            try:
+                c, _ = s.accept()
+            except OSError:
+                continue
+            try:
+                c.recv(65536)
+                for ch in b"HTTP/1.1 200 OK\r\nX-A: " + b"a" * 1000:
+                    c.sendall(bytes([ch]))
+                    time.sleep(0.2)
+                    if stop.is_set():
+                        break
+            except OSError:
+                pass
+            finally:
+                c.close()
+    threading.Thread(target=run, daemon=True).start()
+    try:
+        c = OpenAIClient(f"http://127.0.0.1:{s.getsockname()[1]}/v1",
+                         timeout=1, retries=0)
+        t0 = time.monotonic()
+        with pytest.raises(EndpointError, match="not completed within"):
+            c.complete("m", "hi", 0, 8)
+        assert time.monotonic() - t0 < 5
+    finally:
+        stop.set()
+
+
+def test_retry_sleep_never_outlasts_the_deadline():
+    slept = []
+    with ScriptServer(lambda p, n: {"status": 429,
+                                    "headers": {"Retry-After": "30"},
+                                    "body": "{}"}) as srv:
+        c = OpenAIClient(srv.endpoint, timeout=5, retries=2,
+                         sleep=slept.append)
+        c.set_deadline(2)
+        with pytest.raises(EndpointError):
+            c.complete("m", "hi", 0, 8)
+    assert slept and max(slept) <= 2.0
+
+
+def test_baseline_is_recorded_in_history_and_status_skips_it(
+        tmp_path, capsys):
+    (tmp_path / "p.json").write_text(json.dumps(EXAMPLE_PROBES))
+    with ScriptServer(lambda p, n: BASE_OUTPUTS[p]) as srv:
+        assert main(_argv(tmp_path, srv, "baseline", "--baseline",
+                          str(tmp_path / "b.json"), "--history-file",
+                          str(tmp_path / "h.jsonl"))) == 0
+        assert main(_argv(tmp_path, srv, "baseline", "--baseline",
+                          str(tmp_path / "b.json"), "--history-file",
+                          str(tmp_path / "h.jsonl"), "--force")) == 0
+        assert main(_argv(tmp_path, srv, "baseline", "--baseline",
+                          str(tmp_path / "b2.json"), "--history-file",
+                          str(tmp_path / "h.jsonl"), "--no-history")) == 0
+    recs = H.read(tmp_path / "h.jsonl")
+    assert [(r["outcome"], r["forced"]) for r in recs] == [
+        ("baseline", False), ("baseline", True)]
+    capsys.readouterr()
+    assert main(["history", "--history-file", str(tmp_path / "h.jsonl")]) == 0
+    assert "baseline recorded (11 probes, forced)" in capsys.readouterr().out
+    assert main(["status", "--baseline", str(tmp_path / "b.json"),
+                 "--run-file", str(tmp_path / "r.json"), "--history-file",
+                 str(tmp_path / "h.jsonl"), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["last_check"] is None
+
+
+def test_status_dead_mans_switch(tmp_path, capsys):
+    _cycle(tmp_path, capsys, False)
+    capsys.readouterr()
+    common = ["status", "--baseline", str(tmp_path / "b.json"),
+              "--run-file", str(tmp_path / "r.json"), "--history-file",
+              str(tmp_path / "h.jsonl")]
+    assert main(common + ["--max-check-age-days", "1"]) == 0   # fresh
+    # age the only check record by rewriting history 3 days back
+    recs = H.read(tmp_path / "h.jsonl")
+    old = recs[0]["at"].replace(recs[0]["at"][:10], "2020-01-01")
+    (tmp_path / "h.jsonl").unlink()
+    H.append(tmp_path / "h.jsonl", dict(recs[0], at=old))
+    capsys.readouterr()
+    assert main(common + ["--max-check-age-days", "1"]) == 1
+    assert "scheduled job" in capsys.readouterr().out
+    # nothing recorded at all -> also stale, never silently fine
+    (tmp_path / "h.jsonl").unlink()
+    (tmp_path / "r.json").unlink()
+    assert main(common + ["--max-check-age-days", "1"]) == 1
+    assert main(common + ["--max-check-age-days", "0"]) == 2
+    assert main(common + ["--max-check-age-days", "nan"]) == 2
+
+
+def test_damaged_stored_files_give_an_error_not_a_traceback(tmp_path, capsys):
+    (tmp_path / "i.json").write_text(json.dumps({"entries": [
+        {"model": {"x": 1}, "week": [], "index": "high"}]}))
+    assert main(["index", "--index-file", str(tmp_path / "i.json")]) == 2
+    assert "unexpected shape" in capsys.readouterr().err
+    (tmp_path / "h.jsonl").write_text(json.dumps(
+        {"seq": 1, "index": [1], "hash": 5}) + "\n")
+    assert main(["history", "--history-file",
+                 str(tmp_path / "h.jsonl")]) == 2

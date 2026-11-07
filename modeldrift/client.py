@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -290,10 +291,41 @@ class OpenAIClient:
                 delay = e.retry_after
                 if delay is None:
                     delay = float(2 ** attempt)
-                self._sleep(min(max(delay, 0.0), MAX_RETRY_SLEEP))
+                delay = min(max(delay, 0.0), MAX_RETRY_SLEEP)
+                if self.deadline_at is not None:
+                    delay = min(delay, max(0.0,
+                                self.deadline_at - time.monotonic()))
+                self._sleep(delay)
                 attempt += 1
 
     def _post_once(self, data: bytes, headers: dict):
+        """One POST, abandoned after `timeout` wall-clock seconds in
+        total (headers + body). The socket timeout alone restarts on
+        every received byte, so an endpoint dripping its status line or
+        body one byte at a time would otherwise hang a cron job. The
+        worker is a daemon thread: an abandoned request cannot keep the
+        process alive."""
+        box: dict = {}
+
+        def work():
+            try:
+                box["ok"] = self._post_once_inner(data, headers)
+            except BaseException as e:  # re-raised in the caller
+                box["err"] = e
+
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        worker.join(self.timeout + 1.0)
+        if worker.is_alive():
+            raise EndpointError(
+                "endpoint response not completed within "
+                f"{self.timeout}s for {self.display_url} "
+                "(slow or stalled; abandoned)")
+        if "err" in box:
+            raise box["err"]
+        return box["ok"]
+
+    def _post_once_inner(self, data: bytes, headers: dict):
         req = urllib.request.Request(
             self.url, data=data, headers=headers, method="POST",
         )

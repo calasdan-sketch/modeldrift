@@ -464,6 +464,8 @@ def cmd_baseline(args) -> int:
             print(f"modeldrift: warning: probe {safe_text(e['probe_id'])!r} "
                   "was cut off by max_tokens (finish_reason=length) — "
                   "its baseline is a truncated answer", file=sys.stderr)
+    _record_baseline_history(args, display_endpoint, probe_set["hash"],
+                             len(resolved), client.request_count)
     usage = costmod.render_usage(client, args.price_in, args.price_out)
     if args.json:
         print(json.dumps({
@@ -541,6 +543,26 @@ def _record_history(args, model, endpoint, probe_hash, index_info,
               f"{safe_text(e)}", file=sys.stderr)
         return False
     return True
+
+
+def _record_baseline_history(args, endpoint, probe_hash, n_probes,
+                             requests) -> None:
+    """The audit trail must show when 'normal' was (re)defined.
+    The baseline is already safely written, so a failure here warns
+    instead of failing."""
+    if getattr(args, "no_history", False):
+        return
+    try:
+        histmod.append(args.history_file, {
+            "at": basemod._utcnow(), "tool_version": __version__,
+            "model": args.model, "endpoint": endpoint.rstrip("/"),
+            "probe_set_hash": probe_hash, "outcome": "baseline",
+            "forced": bool(args.force), "probes": n_probes,
+            "requests": requests,
+        })
+    except (histmod.HistoryError, OSError, TimeoutError) as e:
+        print("modeldrift: warning: baseline written but could not be "
+              f"recorded in the history: {safe_text(e)}", file=sys.stderr)
 
 
 def _warn_baseline_age(args, baseline: dict) -> None:
@@ -699,11 +721,15 @@ def cmd_check(args) -> int:
         )
     except reportmod.CorruptIndexError as e:
         return _fail(str(e))
-    if not _record_history(args, args.model, display_endpoint.rstrip("/"),
-                           probe_set["hash"], index_info,
-                           "alert" if alert else "ok", alert,
-                           client.request_count):
-        return 2
+    history_ok = _record_history(
+        args, args.model, display_endpoint.rstrip("/"), probe_set["hash"],
+        index_info, "alert" if alert else "ok", alert,
+        client.request_count)
+    # A broken audit trail never swallows the verdict: the report is
+    # still printed, and a clean result becomes exit 2 (the check
+    # could not be recorded). A drift alert stays exit 1.
+    if not history_ok and exit_code == 0:
+        exit_code = 2
     _warn_partial_errors(results)
     print(_render_report(
         args, args.model, display_endpoint.rstrip("/"), index_info,
@@ -811,6 +837,13 @@ def cmd_history(args) -> int:
             print("no checks recorded yet")
         for r in shown:
             idx = r.get("index")
+            if r.get("outcome") == "baseline":
+                print(safe_text(
+                    f"#{r.get('seq')} {r.get('at')} {r.get('model')} "
+                    f"baseline recorded ({r.get('probes')} probes"
+                    f"{', forced' if r.get('forced') else ''}) "
+                    f"hash {str(r.get('hash'))[:12]}"))
+                continue
             print(safe_text(
                 f"#{r.get('seq')} {r.get('at')} {r.get('model')} "
                 f"{r.get('outcome')} index="
@@ -831,6 +864,11 @@ def cmd_history(args) -> int:
 
 
 def cmd_status(args) -> int:
+    for flag in ("max_baseline_age_days", "max_check_age_days"):
+        v = getattr(args, flag)
+        if v is not None and not 0 < v < float("inf"):
+            return _fail(f"--{flag.replace('_', '-')} must be a "
+                         "positive number")
     try:
         baseline = basemod.read_baseline(args.baseline)
     except basemod.BaselineError as e:
@@ -850,12 +888,14 @@ def cmd_status(args) -> int:
             "recorded_at")
     except basemod.BaselineError:
         pass
+    records: list = []
     try:
         records = histmod.read(args.history_file)
         chain = histmod.verify(args.history_file)
         out["history"] = {"records": len(records), "chain_ok": chain["ok"]}
-        if records:
-            last = records[-1]
+        done = [r for r in records if r.get("outcome") != "baseline"]
+        if done:
+            last = done[-1]
             out["last_check"] = {k: last.get(k) for k in
                                  ("at", "outcome", "index", "alert")}
         if not chain["ok"]:
@@ -864,9 +904,29 @@ def cmd_status(args) -> int:
     except histmod.HistoryError as e:
         out["warnings"].append(str(e))
     lim = args.max_baseline_age_days
-    if lim is not None and age is not None and age > lim:
+    if lim is not None and age is None:
+        out["warnings"].append("baseline has no readable created_at; "
+                               "cannot check its age")
+    elif lim is not None and age > lim:
         out["warnings"].append(f"baseline is {age:.0f} day(s) old "
                                f"(limit {lim:g})")
+    stale = False
+    if args.max_check_age_days is not None:
+        # Dead-man's switch: the monitor itself must be watched. If
+        # the scheduled job stops running, nothing alerts - so ask.
+        checks = [r for r in records if r.get("outcome") in ("ok", "alert")]
+        last_at = checks[-1].get("at") if checks else out["last_run_at"]
+        since = baseline_age_days({"created_at": last_at})
+        out["last_check_age_days"] = None if since is None else round(since, 2)
+        if since is None or since > args.max_check_age_days:
+            stale = True
+            out["warnings"].append(
+                "no recent completed check "
+                + ("(none recorded)" if since is None else
+                   f"(last was {since:.1f} day(s) ago, limit "
+                   f"{args.max_check_age_days:g})")
+                + "; is the scheduled job still running?")
+    out["stale"] = stale
     if args.json:
         print(json.dumps(out, indent=2))
     else:
@@ -877,7 +937,7 @@ def cmd_status(args) -> int:
             print(safe_text(f"{k}: {out[k]}"))
         for w in out["warnings"]:
             print(safe_text(f"warning: {w}"))
-    return 0
+    return 1 if stale else 0
 
 
 def _price_args(parser: argparse.ArgumentParser) -> None:
@@ -948,6 +1008,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="draw N samples per probe for the baseline only (1-30). "
         "A one-time cost that makes every later check more reliable; "
         "does not change the probe-set hash")
+    p_base.add_argument("--history-file", default=DEFAULT_HISTORY)
+    p_base.add_argument(
+        "--no-history", action="store_true",
+        help="do not record this baseline in the audit trail")
     p_base.set_defaults(func=cmd_baseline)
 
     p_check = sub.add_parser("check", help="re-run, compare, report drift")
@@ -1044,6 +1108,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_stat.add_argument("--history-file", default=DEFAULT_HISTORY)
     p_stat.add_argument("--max-baseline-age-days", type=float,
                         default=None, metavar="N")
+    p_stat.add_argument(
+        "--max-check-age-days", type=float, default=None, metavar="N",
+        help="exit 1 if no completed check was recorded in the last N "
+        "days (a dead-man's switch for the scheduled job)")
     p_stat.add_argument("--json", action="store_true")
     p_stat.set_defaults(func=cmd_status)
 
@@ -1053,6 +1121,16 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.func in (cmd_index, cmd_history, cmd_status):
+        # These only display stored files; a hand-edited or damaged
+        # file must give a clear error, not a traceback.
+        try:
+            return args.func(args)
+        except (TypeError, KeyError, ValueError, AttributeError,
+                IndexError, OverflowError) as e:
+            return _fail("a stored file has an unexpected shape "
+                         f"({type(e).__name__}); inspect it directly or "
+                         "restore it from a backup")
     return args.func(args)
 
 

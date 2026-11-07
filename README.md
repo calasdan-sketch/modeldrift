@@ -77,7 +77,8 @@ modeldrift probe --model gpt-x --endpoint https://api.example.com/v1
 Defaults: probes `./modeldrift-probes.json`, baseline
 `./modeldrift-baseline.json`, last run `./modeldrift-last-run.json`,
 index `./modeldrift-index.json`, endpoint `http://127.0.0.1:11434/v1`
-(Ollama's OpenAI-compatible base). All commands accept `--json`.
+(Ollama's OpenAI-compatible base). All commands accept `--json`; `check` and `report` also take
+`--format markdown|junit`.
 
 ## The weekly drift index (defined precisely)
 
@@ -104,9 +105,9 @@ anywhere, and v0.3.0 sends nothing anywhere.
 ## Example drift report
 
 A provider silently changes one answer (42 -> 43), run against the
-standard 11-probe set with `--early-stop --confirm-samples 9` (real run
-against a local mock endpoint, abridged — the 10 unchanged probes follow
-the same pattern):
+standard 11-probe set with `--early-stop --confirm-samples 9
+--confirm-scope suspect` (real run against a local mock endpoint, abridged
+-- the 9 other unchanged probes follow the same pattern):
 
 ```
 modeldrift report: demo-model
@@ -115,22 +116,26 @@ probe set: 9d548916fb51
 drift index: 9.09 (1 of 11 probes changed)
 uncertainty: 95% interval 1.6-37.7 on 11 comparable probe(s) (Wilson; few probes = wide interval)
 probes: 1 changed, 10 unchanged, 0 errored, 11 total
+by surface (changed/comparable): code 0/1, explain 0/1, fact 0/2, instruction 0/1, json 0/2, logic 0/1, math 1/1, refusal 0/1, summarize 0/1
 DRIFT ALERT: index exceeds threshold 0.0
-  CHANGED math-1 (exact output differs; CONFIRMED: 0 of 5 fresh sample(s) still match the baseline (null rate 0.8, alpha 0.05), p<=0.019581)
+  CHANGED math-1 (exact output differs; CONFIRMED: 0 of 4 fresh sample(s) still match the baseline (null rate 0.8571, alpha 0.05), p<=0.028809)
     --- baseline
     +++ current
     @@ -1 +1 @@
     -42
     +43
   UNCHANGED fact-1 (exact output matches)
-  UNCHANGED json-1 (all 2 field(s) match)
+  UNCHANGED logic-1 (exact output matches)
   ... (8 more unchanged)
-usage: 27 request(s) sent (retries included); endpoint reported no token usage
+usage: 26 request(s) sent (retries included); endpoint reported no token usage
 ```
 
-(The `usage:` line goes to stderr.) Note the interval: one changed probe
-out of eleven is an index of 9.09, but the honest 95% range is about 2 to
-38 — eleven probes cannot pin the number down, and the report says so.
+(The `usage:` line goes to stderr.) The baseline for this run used
+`--baseline-samples 9` (hence the null rate 0.8571). Note the interval:
+one changed probe out of eleven is an index of 9.09, but the honest 95%
+range is about 2 to 38 -- eleven probes cannot pin the number down, and
+the report says so. The `by surface` line is descriptive grouping by probe
+id prefix (`json-2` -> `json`); it never changes a verdict.
 
 Exit code 1 (drift alert). With `--drift-threshold 50`, the same
 run exits 0 — the probe lines and the index are unchanged, but
@@ -399,18 +404,96 @@ monitor is a separate product). The case for the whole category is the
 public study Chen, Zaharia and Zou, "How is ChatGPT's behavior changing
 over time?", arXiv:2307.09009 (GPT-4 prime-vs-composite accuracy 84% in
 March 2023 vs 51% in June 2023) — a one-off study, not a tool you can run
-weekly. Braintrust and LangSmith were not examined (hosted, account
+weekly. Round 3 re-check (2026-11-07): promptfoo's latest npm release is
+still 0.125.1 (registry modification time 2026-10-25), so the measurements
+above stand; PyPI lists DeepEval 4.3.3 and Evidently 0.7.23, but I read only
+version lists, not their features -- anything they might do for CI reports,
+history or scheduled drift checks is **unverified**. Braintrust and LangSmith were not examined (hosted, account
 required). Pricing and feature claims for any hosted product need
 checking against their current docs.
 
 ## What v0.4.0 adds (summary)
 
-See CHANGELOG.md. New: confirmation resampling (`--confirm-samples`,
+See CHANGELOG.md. Round 3 adds `--deadline`, a real wall-clock request
+timeout, the hash-chained `history`, `status`, `--format markdown|junit`,
+per-surface counts, and a worst-of-week index (see "Running it unattended"). New: confirmation resampling (`--confirm-samples`,
 `--alpha`, `--confirm-scope`), `--baseline-samples`, `--early-stop`,
 95% interval on the index, `estimate`, `--max-requests`, price flags,
 usage line, retry/backoff, redirect/size/cleartext guards, output
 escaping, atomic writes + locking, provider-reported model-string /
 truncation / length signals, the committed simulation benchmark.
+
+## Running it unattended (v0.4.0, round 3)
+
+All opt-in, all local, none of it changes a verdict.
+
+```sh
+# Never hang the cron job: stop sending after 10 minutes, whatever the endpoint does
+modeldrift check --model gpt-x --endpoint https://api.example.com/v1 --deadline 600 --timeout 60
+
+# Every check, alert or clean, is appended to ./modeldrift-history.jsonl
+modeldrift history --verify          # walk the hash chain; exit 2 if broken
+
+# A PR comment or a CI test report
+modeldrift check ... --format markdown     # also: junit, json, text
+modeldrift report --format junit
+
+# Watch the watcher: exit 1 if no completed check in the last 8 days
+modeldrift status --max-check-age-days 8 --max-baseline-age-days 90
+
+modeldrift index --csv               # spreadsheet export
+```
+
+- **`--deadline SECONDS`** caps the whole command. Past it no further
+  request is sent; unfinished probes become ERRORs, so the usual rules
+  apply (below half the probes comparable = exit 2, never a green pass).
+  Separately, each request is abandoned after `--timeout` seconds in
+  total -- a server that drips its headers or body a byte at a time can
+  no longer hold a run open (before: the socket timeout reset on every
+  byte; I reproduced the hang for a body dripped at 1 byte/second -- a
+  2-second timeout was still hanging after 2 minutes. The header-drip case
+  has a test but I did not run it against the old code).
+  The last request in flight can overrun `--deadline` by up to one
+  `--timeout`.
+- **History (`modeldrift-history.jsonl`).** The weekly index keeps one
+  entry per week, so a clean re-check on Tuesday used to overwrite
+  Monday's alert, and the run file keeps only the latest run. The history
+  records every `check` (outcome `alert`, `ok`, or `no-verdict`) and every
+  `baseline` (with whether it was `--force`d), each with a UTC time, counts,
+  request count, tool version, and the SHA-256 of the previous line.
+  `history --verify` detects an edited, removed or re-ordered line in the
+  middle of the file, and `check` refuses to append to a log that fails
+  verification (the report is still printed; a drift alert stays exit 1, a
+  clean result becomes exit 2 because the check could not be recorded).
+  **Limits, stated plainly:** it is tamper-*evident*, not
+  tamper-proof -- someone who can rewrite the whole file can recompute
+  every hash, and dropping the newest lines is invisible unless you saved
+  the newest hash that `history --verify` prints. It holds no model outputs
+  and no keys. Refusals that happen before any request (wrong model,
+  changed probe set, `--max-requests` gate) are not recorded -- nothing was
+  measured. `--no-history` turns it off; `--history-file` moves it.
+- **Index.** Entries now also carry `checks` (how many checks that week) and
+  `max_index` (the worst of them); `index` shows the change versus the
+  previous entry for the same model, endpoint and probe set, and
+  `worst of N checks this week` when the latest check was cleaner than an
+  earlier one. `index` and `index --json` still show `index` as the latest.
+- **Formats.** `--format markdown` puts every piece of model/endpoint text in
+  an inline code span (so a model answer cannot ping `@someone`, link, or
+  inject HTML in a PR comment -- this follows the GitHub-flavoured Markdown
+  rules for code spans; I did not post one to GitHub) and escapes pipes. `--format junit` maps
+  CHANGED to `<failure>`, ERROR to `<error>`, UNSTABLE/UNCONFIRMED to
+  `<skipped>`; control and invalid-XML characters are replaced so the
+  document is always well-formed. Neither format has been tried against a
+  real CI system's parser here -- they are checked with Python's XML parser
+  and string tests only.
+- **`status`** makes no request: baseline age, last completed check, history
+  chain state. `--max-check-age-days N` makes it exit 1 when no completed check
+  is recorded in the last N days (or none at all) -- a dead-man's switch for
+  the scheduled job. `--max-baseline-age-days` only warns: how old is too old
+  depends on how often your provider ships changes, which this tool cannot know.
+- `index --csv` neutralises spreadsheet formulas (a model name starting with
+  `=` is prefixed with `'`). Viewer commands (`index`, `history`, `status`)
+  answer a damaged file with an error, not a traceback.
 
 ## Keys, privacy, $0
 
@@ -507,6 +590,14 @@ the submission protocol, and the data policy are a later build.
 - Measure anything about a real provider in its benchmark: the committed
   benchmark is a simulation of the monitor, and no live paid provider
   was called in building v0.4.0 (tests and demos use local mock servers).
+- Alerting by itself (no email/Slack/webhook sender -- pipe `--format
+  markdown` or `--json` into your own tooling), tamper-PROOF audit logs
+  (the history is hash-chained, which is evidence, not protection), or
+  recording of runs that were refused before any request.
+- Check Python 3.9 itself: the code avoids newer syntax and the suite passes on
+  3.13 only; 3.9-3.12 are unverified. Windows is also unverified (the
+  non-POSIX lock path is unit-tested by simulating a missing `fcntl`, not on
+  Windows).
 - Parallel probing (sequential by design, to avoid provider rate
   limits) or multi-model comparison in one run (one model per
   baseline, by design).
