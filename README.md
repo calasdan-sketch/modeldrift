@@ -213,7 +213,8 @@ drift that matters.
   versus the baseline. A rotated fingerprint with stable outputs
   is still worth knowing; it never flips a verdict by itself.
 - **Files are owner-only, baselines are backed up.** Baseline,
-  run, and index files are written with mode 0o600. A forced
+  run, and index files are written with mode 0o600 (POSIX only;
+  on Windows they inherit the folder's ACLs). A forced
   re-baseline first renames the old baseline to a `.bak` copy,
   so re-baselining never silently destroys the old record. A
   check that produces no verdict (no comparable probes) leaves

@@ -699,6 +699,7 @@ def test_r15_swapped_model_run_file_refused(tmp_path, capsys):
 
 # ---------------- R16: restrictive file modes ----------------
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes; Windows chmod only sets read-only")
 def test_r16_written_files_are_owner_only(tmp_path):
     base_path = tmp_path / "base.json"
     run_path = tmp_path / "run.json"
