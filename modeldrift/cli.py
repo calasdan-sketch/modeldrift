@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import statistics
 import sys
 from pathlib import Path
 
@@ -155,6 +156,31 @@ def _warn_fingerprint_changes(baseline: dict, resolved: list[dict]) -> None:
                 "backing model; verdict unchanged",
                 file=sys.stderr,
             )
+
+
+def _median_chars(entry: dict) -> float:
+    return statistics.median(
+        len(x) for x in (entry.get("samples") or [entry["output"]]))
+
+
+def _length_warnings(baseline: dict, resolved: list[dict]) -> list[dict]:
+    """Probes whose median output length moved by more than 2x
+    either way since the baseline. Informational only: verbosity is
+    not drift, so this never touches the verdict, index, or exit."""
+    base_by_id = {r["probe_id"]: r for r in baseline.get("results", [])}
+    warnings = []
+    for entry in resolved:
+        base = base_by_id.get(entry["probe_id"])
+        if not base or "error" in entry:
+            continue
+        old, new = _median_chars(base), _median_chars(entry)
+        if old and (new / old > 2.0 or new / old < 0.5):
+            warnings.append({"probe_id": entry["probe_id"],
+                             "baseline_chars": old, "current_chars": new})
+            print(f"WARNING length shift {entry['probe_id']}: {old:g} -> "
+                  f"{new:g} chars (informational, not drift)",
+                  file=sys.stderr)
+    return warnings
 
 
 def _warn_partial_errors(results: list[dict]) -> None:
@@ -364,6 +390,7 @@ def cmd_check(args) -> int:
         args, probe_set, baseline, comparisons
     )
     _warn_fingerprint_changes(baseline, resolved)
+    length_warnings = _length_warnings(baseline, resolved)
     # COVERAGE FLOOR: a verdict computed from less than half the
     # probes is not a verdict — it is a guess with a number on
     # it. Below 50% comparable, exit 2 ("no verdict: low
@@ -383,7 +410,7 @@ def cmd_check(args) -> int:
                 args.model, display_endpoint.rstrip("/"), index_info,
                 comparisons, args.drift_threshold, probe_set["hash"],
                 False,
-            ), indent=2))
+            ) | {"length_warnings": length_warnings}, indent=2))
         else:
             print(reportmod.render_text(
                 args.model, display_endpoint.rstrip("/"), index_info,
@@ -427,7 +454,7 @@ def cmd_check(args) -> int:
         print(json.dumps(reportmod.render_json(
             args.model, display_endpoint.rstrip("/"), index_info,
             comparisons, args.drift_threshold, probe_set["hash"], alert,
-        ), indent=2))
+        ) | {"length_warnings": length_warnings}, indent=2))
     else:
         print(reportmod.render_text(
             args.model, display_endpoint.rstrip("/"), index_info,

@@ -226,6 +226,14 @@ drift that matters.
   prints a WARNING — not an error, not drift — when it changes
   versus the baseline. A rotated fingerprint with stable outputs
   is still worth knowing; it never flips a verdict by itself.
+- **Length-shift warnings.** `check` compares each probe's median
+  output length (in characters, over its samples) with the
+  baseline's. When it more than doubles or falls below half, it
+  prints `WARNING length shift <probe>: <a> -> <b> chars
+  (informational, not drift)` to stderr, and `--json` lists it
+  under `length_warnings`. A model that got wordier is worth
+  knowing about, but verbosity is not drift: the warning never
+  changes the verdict, the index, or the exit code.
 - **Files are owner-only, baselines are backed up.** Baseline,
   run, and index files are written with mode 0o600 (POSIX only;
   on Windows they inherit the folder's ACLs). A forced
