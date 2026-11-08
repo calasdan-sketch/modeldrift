@@ -7,6 +7,7 @@ Commands:
   check     re-run, compare, report drift; the gate/alert
   report    re-render the last check from stored files (no endpoint call)
   index     show the local weekly index (one number per model per week)
+  calibrate run the probe set N times and report per-probe noise (no files)
 
 Exit codes: 0 ok / no drift alert, 1 drift alert (check only),
 2 usage error, endpoint error, or no verdict possible.
@@ -501,6 +502,72 @@ def cmd_report(args) -> int:
     return 0  # report never fails the run — it re-renders a verdict
 
 
+def cmd_calibrate(args) -> int:
+    """Noise profile: run the probe set N times, write nothing.
+
+    Per probe, a run is stable when its majority consensus exists
+    and matches (by the probe's own rule) the modal consensus
+    across all runs. Below N/N stable runs, the probe is UNSTABLE
+    on this provider: drift checks on it will be noisy.
+    """
+    if not 2 <= args.runs <= 10:
+        return _fail("--runs must be between 2 and 10")
+    loaded = _load_probes(args.probes)
+    if loaded[0] is None:
+        return _fail(loaded[1])
+    probes = loaded[0]["probes"]
+    client = _build_client(args)
+    if client is None:
+        return 2
+    counts = sorted({p.get("samples", 1) for p in probes})
+    per_run = sum(p.get("samples", 1) for p in probes)
+    samples_label = (str(counts[0]) if len(counts) == 1
+                     else f"{counts[0]}-{counts[-1]}")
+    print(f"modeldrift: calibrate: {len(probes)} probes x {samples_label} "
+          f"samples x {args.runs} runs = {per_run * args.runs} calls",
+          file=sys.stderr)
+    runs = []
+    for _ in range(args.runs):
+        results, failures = _run_or_fail(client, args.model, probes)
+        if failures:
+            for pid, msg in failures:
+                print(f"modeldrift: error: probe {pid}: {msg}",
+                      file=sys.stderr)
+            return 2
+        runs.append(comparemod.resolve_run_entries(probes, results))
+    report = []
+    for i, probe in enumerate(probes):
+        entries = [run[i] for run in runs]
+        groups: dict = {}
+        for e in entries:
+            if e.get("stable") is not False:
+                groups.setdefault(normalize(e["output"]), []).append(e)
+        stable_runs = 0
+        if groups:
+            modal = max(groups.values(), key=len)[0]["output"]
+            stable_runs = sum(
+                1 for e in entries if e.get("stable") is not False
+                and comparemod.compare_probe(probe, modal, e)["verdict"]
+                == "UNCHANGED"
+            )
+        report.append({"probe_id": probe["id"], "stable_runs": stable_runs,
+                       "runs": args.runs,
+                       "unstable": stable_runs < args.runs})
+    if args.json:
+        print(json.dumps({
+            "model": args.model,
+            "endpoint": sanitize_endpoint(args.endpoint).rstrip("/"),
+            "runs": args.runs, "calls": per_run * args.runs,
+            "probes": report,
+        }, indent=2))
+    else:
+        for r in report:
+            print(f"  {r['probe_id']}: {r['stable_runs']}/{r['runs']} runs "
+                  "stable" + (" - UNSTABLE on this provider"
+                              if r["unstable"] else ""))
+    return 0
+
+
 def cmd_index(args) -> int:
     try:
         doc = reportmod.read_index(args.index_file)
@@ -571,6 +638,14 @@ def build_parser() -> argparse.ArgumentParser:
                           "file's similarity thresholds, not here")
     p_report.add_argument("--json", action="store_true")
     p_report.set_defaults(func=cmd_report)
+
+    p_cal = sub.add_parser(
+        "calibrate", help="run probes N times, report noise (no files)"
+    )
+    _common_endpoint(p_cal)
+    p_cal.add_argument("--runs", type=int, default=3,
+                       help="how many full probe-set runs (2-10)")
+    p_cal.set_defaults(func=cmd_calibrate)
 
     p_index = sub.add_parser(
         "index", help="show the local weekly index"

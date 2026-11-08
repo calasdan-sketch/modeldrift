@@ -50,7 +50,20 @@ modeldrift index
 
 # Inspect a probe set without baselining:
 modeldrift probe --model gpt-x --endpoint https://api.example.com/v1
+
+# Measure provider noise before you baseline (writes no files):
+modeldrift calibrate --model gpt-x --endpoint https://api.example.com/v1 --runs 3
 ```
+
+`calibrate` runs the whole probe set `--runs` times (2-10, default 3)
+and prints the call count first (`probes x samples x runs = X calls`),
+because on a paid provider every call costs money. For each probe it
+reports how many runs produced a majority that matches the most common
+run result. Any probe below N/N is marked `UNSTABLE on this provider`:
+a drift check on that probe will be noisy there. Three runs is a small
+sample, so a clean calibrate shows the noise was not seen, not that it
+cannot happen. It never writes a baseline, run file, or index entry.
+Exit 0, or 2 on an endpoint or usage error.
 
 Defaults: probes `./modeldrift-probes.json`, baseline
 `./modeldrift-baseline.json`, last run `./modeldrift-last-run.json`,
@@ -295,7 +308,7 @@ would trade false greens for false reds.
 
 | Code | Meaning |
 | ---- | ------- |
-| 0 | OK, or no drift alert (check/report/probe/baseline/index) |
+| 0 | OK, or no drift alert (check/report/probe/baseline/index/calibrate) |
 | 1 | Drift alert: index exceeds `--drift-threshold` (check only) |
 | 2 | Usage error, endpoint error, identity mismatch, or no verdict possible |
 
