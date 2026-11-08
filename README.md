@@ -18,12 +18,13 @@ that makes the index possible.
 ## Install (local, $0)
 
 ```sh
-pip install ~/workspace/modeldrift
+# not on PyPI yet; install from a clone of this repo:
+pip install .
 # system Python is PEP 668 externally-managed on some machines;
 # then use a venv instead:
-python3 -m venv .venv && .venv/bin/pip install ~/workspace/modeldrift
+python3 -m venv .venv && .venv/bin/pip install .
 # or run without installing:
-PYTHONPATH=~/workspace/modeldrift python3 -m modeldrift --help
+PYTHONPATH=. python3 -m modeldrift --help
 ```
 
 Python 3.9+, stdlib only, no third-party dependencies.
