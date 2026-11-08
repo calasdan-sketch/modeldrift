@@ -1,0 +1,5 @@
+include CHANGELOG.md
+recursive-include tests *.py *.json *.xml *.txt *.md *.prom
+recursive-include benchmarks *.py *.json
+recursive-include examples *
+global-exclude __pycache__ *.pyc .DS_Store

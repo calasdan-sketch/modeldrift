@@ -32,6 +32,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from .fsio import load_json
+
 FORMAT_VERSION = 1
 
 MATCH_TYPES = ("exact", "similarity", "contains", "not_contains", "fields")
@@ -218,8 +220,8 @@ def load_probe_set(path: str | Path) -> dict:
     if not p.is_file():
         raise ProbeError(f"probe file not found: {p}")
     try:
-        doc = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
+        doc = load_json(p)
+    except (OSError, ValueError) as e:
         raise ProbeError(f"cannot read probe file {p}: {e}")
     probe_set = validate_probe_set(doc)
     probe_set["hash"] = probe_set_hash(probe_set)

@@ -13,9 +13,10 @@ import json
 from datetime import date, timedelta
 from pathlib import Path
 
+from . import __author__, __version__
 from .baseline import FORMAT_VERSION
 from .compare import index_exceeds
-from .fsio import atomic_write_text, file_lock
+from .fsio import atomic_write_text, file_lock, load_json
 from .formats import surfaces, surfaces_line
 from .textsafe import safe_text
 
@@ -109,6 +110,8 @@ def render_json(model: str, endpoint: str, index_info: dict,
                 extras: dict | None = None) -> dict:
     """One parseable object for the whole drift verdict."""
     doc = {
+        "tool": {"name": "modeldrift", "version": __version__,
+                 "author": __author__},
         "model": model,
         "endpoint": endpoint,
         "probe_set_hash": probe_set_hash,
@@ -143,8 +146,8 @@ def read_index(path: str | Path) -> dict:
     if not p.is_file():
         return {"format_version": FORMAT_VERSION, "entries": []}
     try:
-        doc = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
+        doc = load_json(p)
+    except (OSError, ValueError) as e:
         raise CorruptIndexError(
             f"index file is corrupt (not readable JSON): {p}: {e}"
         )

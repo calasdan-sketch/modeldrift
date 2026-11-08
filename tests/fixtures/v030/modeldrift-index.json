@@ -1,0 +1,17 @@
+{
+  "entries": [
+    {
+      "changed": 1,
+      "endpoint": "http://127.0.0.1:11434/v1",
+      "errors": 0,
+      "index": 9.09,
+      "model": "m",
+      "probe_set_hash": "9d548916fb517e7908c0be33ee402ded0f1a1786d169a513413d6d22ce860458",
+      "probes_total": 11,
+      "unchanged": 10,
+      "unstable": 0,
+      "week": "2026-11-02"
+    }
+  ],
+  "format_version": 1
+}

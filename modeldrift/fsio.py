@@ -19,22 +19,59 @@ from pathlib import Path
 try:  # POSIX
     import fcntl
 except ImportError:  # pragma: no cover — Windows
-    fcntl = None
+    fcntl = None  # type: ignore[assignment]
 
 LOCK_TIMEOUT_S = 30.0
 STALE_LOCK_S = 120.0
 
 
+def load_json(path: str | Path):
+    """Read a JSON file the way a Windows user may have saved it.
+
+    A UTF-8 byte-order mark (Notepad adds one) is accepted. Raises
+    ValueError for anything that is not JSON -- including invalid
+    UTF-8 bytes and nesting so deep it overflows the parser -- and
+    OSError for read problems; callers turn both into plain errors.
+    """
+    import json
+    raw = Path(path).read_bytes()
+    try:
+        return json.loads(raw.decode("utf-8-sig"))
+    except RecursionError:
+        raise ValueError("nested too deeply to read") from None
+
+
+def _attempts() -> int:
+    return 10 if os.name == "nt" else 1
+
+
+def _replace(src: Path, dst: Path) -> None:
+    """os.replace, retried briefly on Windows, where replacing a file
+    that another process (editor, antivirus, indexer) holds open
+    raises PermissionError for a moment. Not run on Windows (static
+    review only). On POSIX a PermissionError is real: raised at once."""
+    attempts = _attempts()
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
 def atomic_write_text(path: str | Path, text: str, mode: int = 0o600) -> None:
     p = Path(path)
     tmp = p.with_name(f".{p.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                 | getattr(os, "O_BINARY", 0), mode)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, p)
+        _replace(tmp, p)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)

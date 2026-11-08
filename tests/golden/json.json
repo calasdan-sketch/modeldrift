@@ -1,0 +1,80 @@
+{
+  "alert": true,
+  "changed": 1,
+  "drift_index": 50.0,
+  "drift_threshold": 0.0,
+  "endpoint": "http://127.0.0.1:11434/v1",
+  "errors": 1,
+  "index_ci95": [
+    9.45,
+    90.55
+  ],
+  "model": "gpt-x \"quoted\" \\ back",
+  "probe_set_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "probes": [
+    {
+      "detail": "exact output differs; CONFIRMED",
+      "diff": [
+        "- 42",
+        "+ forty-two <b>&</b>"
+      ],
+      "probe_id": "math-1",
+      "verdict": "CHANGED"
+    },
+    {
+      "detail": "ok",
+      "probe_id": "fact-1",
+      "verdict": "UNCHANGED"
+    },
+    {
+      "detail": "no consensus",
+      "probe_id": "fact-2",
+      "verdict": "UNSTABLE"
+    },
+    {
+      "detail": "did not replicate",
+      "probe_id": "json-1",
+      "verdict": "UNCONFIRMED"
+    },
+    {
+      "detail": "boom \u001b[31m red | pipe `tick` @user",
+      "probe_id": "evil\u202e-1",
+      "verdict": "ERROR"
+    }
+  ],
+  "surfaces": [
+    {
+      "changed": 0,
+      "comparable": 0,
+      "excluded": 1,
+      "surface": "evil\u202e"
+    },
+    {
+      "changed": 0,
+      "comparable": 1,
+      "excluded": 1,
+      "surface": "fact"
+    },
+    {
+      "changed": 0,
+      "comparable": 0,
+      "excluded": 1,
+      "surface": "json"
+    },
+    {
+      "changed": 1,
+      "comparable": 1,
+      "excluded": 0,
+      "surface": "math"
+    }
+  ],
+  "tool": {
+    "author": "Calas Automations Inc.",
+    "name": "modeldrift",
+    "version": "0.4.0"
+  },
+  "total": 5,
+  "unchanged": 1,
+  "unconfirmed": 1,
+  "unstable": 1
+}

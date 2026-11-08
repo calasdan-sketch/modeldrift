@@ -1,0 +1,14 @@
+# EXAMPLE ONLY -- not run against a real Prometheus.
+# Pairs with:  modeldrift check ... --format prometheus > /path/to/textfile-dir/modeldrift.prom
+groups:
+  - name: modeldrift
+    rules:
+      - alert: ModelDrift
+        expr: modeldrift_alert == 1
+        for: 0m
+        annotations:
+          summary: "modeldrift: {{ $labels.model }} changed beyond threshold"
+      - alert: ModelDriftCheckMissing        # dead-man's switch: file stopped updating
+        expr: time() - node_textfile_mtime_seconds{file="modeldrift.prom"} > 8 * 86400
+        annotations:
+          summary: "no modeldrift check written in 8 days"

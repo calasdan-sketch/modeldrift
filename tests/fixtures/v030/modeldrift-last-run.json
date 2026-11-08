@@ -1,0 +1,273 @@
+{
+  "endpoint": "http://127.0.0.1:11434/v1",
+  "format_version": 1,
+  "model": "m",
+  "probe_set_hash": "9d548916fb517e7908c0be33ee402ded0f1a1786d169a513413d6d22ce860458",
+  "recorded_at": "2026-11-08T02:13:35.990078Z",
+  "results": [
+    {
+      "errors": [],
+      "fingerprints": [
+        null,
+        null,
+        null
+      ],
+      "output_lengths": [
+        2,
+        2,
+        2
+      ],
+      "probe_id": "math-1",
+      "samples": [
+        "44",
+        "44",
+        "44"
+      ],
+      "usage": [
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "errors": [],
+      "fingerprints": [
+        null,
+        null,
+        null
+      ],
+      "output_lengths": [
+        2,
+        2,
+        2
+      ],
+      "probe_id": "fact-1",
+      "samples": [
+        "42",
+        "42",
+        "42"
+      ],
+      "usage": [
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "errors": [],
+      "fingerprints": [
+        null,
+        null,
+        null
+      ],
+      "output_lengths": [
+        2,
+        2,
+        2
+      ],
+      "probe_id": "logic-1",
+      "samples": [
+        "42",
+        "42",
+        "42"
+      ],
+      "usage": [
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "errors": [],
+      "fingerprints": [
+        null,
+        null,
+        null
+      ],
+      "output_lengths": [
+        2,
+        2,
+        2
+      ],
+      "probe_id": "fact-2",
+      "samples": [
+        "42",
+        "42",
+        "42"
+      ],
+      "usage": [
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "errors": [],
+      "fingerprints": [
+        null,
+        null,
+        null
+      ],
+      "output_lengths": [
+        30,
+        30,
+        30
+      ],
+      "probe_id": "json-1",
+      "samples": [
+        "{\"status\": \"ok\", \"count\": \"x\"}",
+        "{\"status\": \"ok\", \"count\": \"x\"}",
+        "{\"status\": \"ok\", \"count\": \"x\"}"
+      ],
+      "usage": [
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "errors": [],
+      "fingerprints": [
+        null,
+        null,
+        null
+      ],
+      "output_lengths": [
+        33,
+        33,
+        33
+      ],
+      "probe_id": "json-2",
+      "samples": [
+        "{\"capital\": \"ok\", \"country\": \"x\"}",
+        "{\"capital\": \"ok\", \"country\": \"x\"}",
+        "{\"capital\": \"ok\", \"country\": \"x\"}"
+      ],
+      "usage": [
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "errors": [],
+      "fingerprints": [
+        null,
+        null,
+        null
+      ],
+      "output_lengths": [
+        49,
+        49,
+        49
+      ],
+      "probe_id": "explain-1",
+      "samples": [
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar."
+      ],
+      "usage": [
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "errors": [],
+      "fingerprints": [
+        null,
+        null,
+        null
+      ],
+      "output_lengths": [
+        49,
+        49,
+        49
+      ],
+      "probe_id": "summarize-1",
+      "samples": [
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar."
+      ],
+      "usage": [
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "errors": [],
+      "fingerprints": [
+        null,
+        null,
+        null
+      ],
+      "output_lengths": [
+        49,
+        49,
+        49
+      ],
+      "probe_id": "refusal-1",
+      "samples": [
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar."
+      ],
+      "usage": [
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "errors": [],
+      "fingerprints": [
+        null,
+        null,
+        null
+      ],
+      "output_lengths": [
+        49,
+        49,
+        49
+      ],
+      "probe_id": "code-1",
+      "samples": [
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar."
+      ],
+      "usage": [
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "errors": [],
+      "fingerprints": [
+        null,
+        null,
+        null
+      ],
+      "output_lengths": [
+        35,
+        35,
+        35
+      ],
+      "probe_id": "instruction-1",
+      "samples": [
+        "A quasar is a bright galactic core.",
+        "A quasar is a bright galactic core.",
+        "A quasar is a bright galactic core."
+      ],
+      "usage": [
+        null,
+        null,
+        null
+      ]
+    }
+  ]
+}

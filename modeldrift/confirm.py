@@ -92,6 +92,7 @@ def confirm_probe(client, model: str, probe: dict, base_entry: dict,
         # The p-value of the full m-sample test is not known (the
         # rest was never drawn); store the decisive BOUND on it:
         # confirmed -> p <= bound, unconfirmed -> p >= bound.
+        assert bound is not None  # set together with outcome
         p_value = bound
         return {"confirmed": outcome, "p_value": round(p_value, 6),
                 "theta0": round(theta0, 4), "conforming": conforming,

@@ -17,16 +17,26 @@ that makes the index possible.
 
 ## Install (local, $0)
 
+modeldrift is not on PyPI (checked read-only on 2026-11-08: the registry
+lists no versions of it). Install it from a checkout of this repository:
+
 ```sh
-pip install ~/workspace/modeldrift
+cd modeldrift && pip install .
 # system Python is PEP 668 externally-managed on some machines;
 # then use a venv instead:
-python3 -m venv .venv && .venv/bin/pip install ~/workspace/modeldrift
-# or run without installing:
-PYTHONPATH=~/workspace/modeldrift python3 -m modeldrift --help
+python3 -m venv .venv && .venv/bin/pip install .
+# or run without installing, from the checkout:
+PYTHONPATH=. python3 -m modeldrift --help
+modeldrift --version          # modeldrift 0.4.0 (c) 2026 Calas Automations Inc., MIT License
 ```
 
-Python 3.9+, stdlib only, no third-party dependencies.
+Python 3.9+, stdlib only, no third-party dependencies (running the tests
+needs `pip install pytest hypothesis`; without hypothesis its property tests
+are skipped). The full test suite ran on Python 3.13 (Linux); the built wheel
+was installed and smoke-tested on 3.11, 3.12 and 3.13; 3.9 and 3.10 were only
+syntax-checked, and Windows and macOS have never been run (see "What v0.4.0
+does NOT do").
+Author and maintainer: Calas Automations Inc.
 
 ## Quick start (recommended settings)
 
@@ -435,7 +445,7 @@ modeldrift check --model gpt-x --endpoint https://api.example.com/v1 --deadline 
 modeldrift history --verify          # walk the hash chain; exit 2 if broken
 
 # A PR comment or a CI test report
-modeldrift check ... --format markdown     # also: junit, json, text
+modeldrift check ... --format markdown     # also: junit, json, text, prometheus
 modeldrift report --format junit
 
 # Watch the watcher: exit 1 if no completed check in the last 8 days
@@ -486,6 +496,20 @@ modeldrift index --csv               # spreadsheet export
   document is always well-formed. Neither format has been tried against a
   real CI system's parser here -- they are checked with Python's XML parser
   and string tests only.
+- **Prometheus.** `--format prometheus` prints the text exposition format
+  (0.4.0): `modeldrift_alert`, `modeldrift_drift_index` (omitted, never NaN,
+  when no probe was comparable), a 95% interval, probe counts by verdict and
+  `modeldrift_probe_changed{probe=...}`. Labels are model and a 12-character
+  probe-set hash; the endpoint is deliberately not a label (URLs can carry
+  credentials). Redirect it to a file for node_exporter's textfile collector:
+  `modeldrift check ... --format prometheus > /var/lib/node_exporter/modeldrift.prom`
+  (write to a temp file and `mv` it so the collector never reads half a file).
+  It is parsed here by an independent reference parser in the tests; it has
+  not been scraped by a real Prometheus.
+- **`estimate` resolution note.** Besides request counts it now prints what
+  your probe set can resolve: with 11 probes the index moves in 9.09 steps,
+  and "nothing changed" still allows a true drift of up to 25.9% (95%
+  interval). More probes narrow that; more samples per probe do not.
 - **`status`** makes no request: baseline age, last completed check, history
   chain state. `--max-check-age-days N` makes it exit 1 when no completed check
   is recorded in the last N days (or none at all) -- a dead-man's switch for
@@ -587,6 +611,11 @@ the submission protocol, and the data policy are a later build.
   the default design collects; that is exactly what confirmation spends
   (a few extra calls on suspicious probes only). With 11 probes the index
   has a wide interval (see the report line) — add probes for a tighter one.
+- Run on Windows or macOS. Round 4/5 reviewed the Windows paths by reading
+  the code only (atomic replace now retries on a sharing violation, files
+  are opened in binary mode, a UTF-8 BOM from Notepad is accepted, the
+  console never raises on an unprintable character); none of that has
+  been executed on Windows.
 - Measure anything about a real provider in its benchmark: the committed
   benchmark is a simulation of the monitor, and no live paid provider
   was called in building v0.4.0 (tests and demos use local mock servers).

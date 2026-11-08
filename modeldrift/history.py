@@ -60,8 +60,9 @@ def _parse(path: Path) -> list[dict]:
             raise HistoryError(f"{path}: line {n} is implausibly long")
         try:
             rec = json.loads(raw)
-        except json.JSONDecodeError as e:
-            raise HistoryError(f"{path}: line {n} is not JSON: {e}")
+        except (json.JSONDecodeError, RecursionError) as e:
+            raise HistoryError(f"{path}: line {n} is not JSON: "
+                               f"{type(e).__name__}")
         if not isinstance(rec, dict):
             raise HistoryError(f"{path}: line {n} is not an object")
         records.append(rec)
@@ -92,7 +93,8 @@ def verify(path: str | Path) -> dict:
         if rec.get("seq") != i:
             problems.append(f"record {i}: sequence number is "
                             f"{rec.get('seq')!r}, expected {i}")
-        prev = rec.get("hash") if isinstance(rec.get("hash"), str) else prev
+        if isinstance(rec.get("hash"), str):
+            prev = rec["hash"]
     last = records[-1].get("hash") if records else None
     return {"ok": not problems, "count": len(records),
             "last_hash": last, "problems": problems}
@@ -117,7 +119,8 @@ def append(path: str | Path, record: dict) -> dict:
         rec["prev"] = status["last_hash"] or GENESIS
         rec["hash"] = line_hash(rec)
         data = (_canon(rec) + "\n").encode("ascii")
-        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND
+                     | getattr(os, "O_BINARY", 0), 0o600)
         try:
             os.write(fd, data)
             os.fsync(fd)

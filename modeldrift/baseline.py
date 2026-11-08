@@ -15,7 +15,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .fsio import atomic_write_text
+from .fsio import atomic_write_text, load_json
 
 FORMAT_VERSION = 1
 
@@ -38,8 +38,8 @@ def _read_json(path: Path, what: str) -> dict:
     if not path.is_file():
         raise BaselineError(f"{what} file not found: {path}")
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
+        doc = load_json(path)
+    except (OSError, ValueError) as e:
         raise BaselineError(f"cannot read {what} file {path}: {e}")
     if not isinstance(doc, dict):
         raise BaselineError(f"{what} file is not a JSON object: {path}")

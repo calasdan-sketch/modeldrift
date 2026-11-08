@@ -36,8 +36,9 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
-from . import __version__
+from . import __author__, __version__
 from . import baseline as basemod
 from . import compare as comparemod
 from . import confirm as confirmmod
@@ -288,16 +289,39 @@ def cmd_estimate(args) -> int:
         loaded[0]["probes"], early_stop=args.early_stop,
         confirm_samples=args.confirm_samples,
         baseline_samples=args.baseline_samples)
+    resolution = _resolution(len(loaded[0]["probes"]))
     if args.json:
         cost = costmod.dollars(plan["check_tokens_in_est"],
                                plan["check_tokens_out_max"],
                                args.price_in, args.price_out)
-        print(json.dumps({"plan": plan, "check_cost_ceiling_usd": cost},
-                         indent=2))
+        print(json.dumps({"plan": plan, "check_cost_ceiling_usd": cost,
+                          "resolution": resolution}, indent=2))
     else:
         print(costmod.render_plan(plan, args.price_in, args.price_out),
               end="")
+        print(resolution["note"])
     return 0
+
+
+def _resolution(n: int) -> dict:
+    """What a probe set of n probes can and cannot tell you. The index
+    moves in steps of 100/n, and with few probes the 95% interval is
+    wide: this is the honest 'power' note (free; sends nothing)."""
+    none = comparemod.wilson_interval(0, n)
+    one = comparemod.wilson_interval(1, n)
+    out: dict[str, Any] = {"probes": n, "step": round(100.0 / n, 2),
+           "ci95_if_0_changed": [0.0, round(100 * none[1], 1)],
+           "ci95_if_1_changed": [round(100 * one[0], 1),
+                                 round(100 * one[1], 1)]}
+    out["note"] = (
+        f"resolution: {n} probe(s) -> the drift index moves in steps of "
+        f"{out['step']:.2f}. If nothing changed, the true drift could "
+        f"still be up to {out['ci95_if_0_changed'][1]}% (95% interval); "
+        f"if 1 probe changed, the true rate is between "
+        f"{out['ci95_if_1_changed'][0]}% and {out['ci95_if_1_changed'][1]}%. "
+        "More probes narrow this; more samples per probe make each verdict "
+        "steadier but do not narrow this interval.")
+    return out
 
 
 def cmd_init(args) -> int:
@@ -309,7 +333,7 @@ def cmd_init(args) -> int:
     path.write_text(
         json.dumps(EXAMPLE_PROBES, indent=2) + "\n", encoding="utf-8"
     )
-    print(f"wrote standard probe set: {path} ({len(EXAMPLE_PROBES['probes'])} probes)")
+    print(f"wrote standard probe set: {path} ({len(EXAMPLE_PROBES['probes'])} probes)")  # type: ignore[arg-type]
     print("next: modeldrift baseline --model <model> --endpoint <url>")
     return 0
 
@@ -459,9 +483,9 @@ def cmd_baseline(args) -> int:
         basemod.write_baseline(args.baseline, baseline, force=args.force)
     except basemod.BaselineError as e:
         return _fail(str(e))
-    for e in resolved:
-        if e.get("finish_reason") == "length":
-            print(f"modeldrift: warning: probe {safe_text(e['probe_id'])!r} "
+    for entry in resolved:
+        if entry.get("finish_reason") == "length":
+            print(f"modeldrift: warning: probe {safe_text(entry['probe_id'])!r} "
                   "was cut off by max_tokens (finish_reason=length) — "
                   "its baseline is a truncated answer", file=sys.stderr)
     _record_baseline_history(args, display_endpoint, probe_set["hash"],
@@ -513,6 +537,9 @@ def _render_report(args, model, endpoint, index_info, comparisons,
     if fmt == "junit":
         return fmtmod.render_junit(model, endpoint, index_info,
                                    comparisons, threshold, probe_hash)
+    if fmt == "prometheus":
+        return fmtmod.render_prometheus(model, endpoint, index_info,
+                                        comparisons, threshold, probe_hash)
     return reportmod.render_text(model, endpoint, index_info, comparisons,
                                  threshold, probe_hash)
 
@@ -987,7 +1014,10 @@ def build_parser() -> argparse.ArgumentParser:
         description="Provider-side model drift monitor: fixed probe set, "
         "fixed evals, drift alerts with diffs.",
     )
-    parser.add_argument("--version", action="version", version=__version__)
+    parser.add_argument(
+        "--version", action="version",
+        version=f"modeldrift {__version__} "
+        f"(c) 2026 {__author__}, MIT License")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_init = sub.add_parser("init", help="write an example probe set")
@@ -1039,10 +1069,11 @@ def build_parser() -> argparse.ArgumentParser:
         "also re-tests probes that passed with dissent or had no "
         "consensus (more power against partial drift, more calls)")
     p_check.add_argument(
-        "--format", choices=("text", "json", "markdown", "junit"),
+        "--format", choices=("text", "json", "markdown", "junit", "prometheus"),
         default="text", help="report format (--json is the same as "
         "--format json). markdown suits a PR comment; junit suits CI "
-        "test reporters")
+        "test reporters; prometheus writes the text exposition format "
+        "for a node_exporter textfile (nothing is sent anywhere)")
     p_check.add_argument("--history-file", default=DEFAULT_HISTORY)
     p_check.add_argument(
         "--no-history", action="store_true",
@@ -1076,7 +1107,7 @@ def build_parser() -> argparse.ArgumentParser:
                           "file's similarity thresholds, not here")
     p_report.add_argument("--json", action="store_true")
     p_report.add_argument(
-        "--format", choices=("text", "json", "markdown", "junit"),
+        "--format", choices=("text", "json", "markdown", "junit", "prometheus"),
         default="text")
     p_report.set_defaults(func=cmd_report)
 
@@ -1118,7 +1149,19 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _harden_streams() -> None:
+    """Never die with a traceback because the terminal cannot show a
+    character (cp1252 or ASCII console, lone surrogate in a model
+    answer): unencodable characters print as \\uXXXX escapes."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            getattr(stream, "reconfigure")(errors="backslashreplace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _harden_streams()
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.func in (cmd_index, cmd_history, cmd_status):

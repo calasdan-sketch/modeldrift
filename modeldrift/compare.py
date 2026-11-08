@@ -538,7 +538,11 @@ def wilson_interval(k: int, n: int, z: float = 1.959964):
     denom = 1 + z * z / n
     centre = (phat + z * z / (2 * n)) / denom
     half = z * math.sqrt(phat * (1 - phat) / n + z * z / (4 * n * n)) / denom
-    return max(0.0, centre - half), min(1.0, centre + half)
+    # Clamp to [0, 1] AND around phat: in floating point the k == n
+    # upper bound comes out 1 ulp below 1.0 (and k == 0 lower bound 1
+    # ulp above 0.0), i.e. an interval that excludes its own estimate.
+    return (max(0.0, min(centre - half, phat)),
+            min(1.0, max(centre + half, phat)))
 
 
 def binom_cdf(k: int, n: int, p: float) -> float:
@@ -605,7 +609,7 @@ def majority_decided(probe: dict, samples: list[str], planned: int) -> bool:
         return False
     mtype = probe["match"]["type"]
     if mtype == "exact":
-        keys = [normalize(x) for x in samples]
+        keys: list = [normalize(x) for x in samples]
     elif mtype == "fields":
         keys = [_fields_key(probe, x) for x in samples]
     elif mtype in ("contains", "not_contains"):

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,18 +7,26 @@ name = "modeldrift"
 version = "0.4.0"
 description = "Provider-side model drift monitor — fixed probe set + fixed evals against provider models, alert when outputs shift beyond threshold, with the diff"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.9"
 authors = [{ name = "Calas Automations Inc." }]
+maintainers = [{ name = "Calas Automations Inc." }]
 keywords = ["llm", "drift", "monitoring", "evals", "openai", "ci"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
     "Topic :: Software Development :: Quality Assurance",
 ]
+
+[project.optional-dependencies]
+test = ["pytest>=7", "hypothesis>=6"]   # only for running the tests; the tool itself needs nothing
 
 [project.scripts]
 modeldrift = "modeldrift.cli:main"
@@ -29,3 +37,6 @@ Homepage = "https://calasautomations.com"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["modeldrift*"]
+
+[tool.setuptools.package-data]
+modeldrift = ["py.typed"]

@@ -1,0 +1,120 @@
+{
+  "created_at": "2026-11-08T02:13:35.216755Z",
+  "endpoint": "http://127.0.0.1:11434/v1",
+  "format_version": 1,
+  "model": "m",
+  "probe_set_hash": "9d548916fb517e7908c0be33ee402ded0f1a1786d169a513413d6d22ce860458",
+  "probe_set_version": 1,
+  "results": [
+    {
+      "output": "42",
+      "output_length": 2,
+      "probe_id": "math-1",
+      "samples": [
+        "42",
+        "42",
+        "42"
+      ]
+    },
+    {
+      "output": "42",
+      "output_length": 2,
+      "probe_id": "fact-1",
+      "samples": [
+        "42",
+        "42",
+        "42"
+      ]
+    },
+    {
+      "output": "42",
+      "output_length": 2,
+      "probe_id": "logic-1",
+      "samples": [
+        "42",
+        "42",
+        "42"
+      ]
+    },
+    {
+      "output": "42",
+      "output_length": 2,
+      "probe_id": "fact-2",
+      "samples": [
+        "42",
+        "42",
+        "42"
+      ]
+    },
+    {
+      "output": "{\"status\": \"ok\", \"count\": \"x\"}",
+      "output_length": 30,
+      "probe_id": "json-1",
+      "samples": [
+        "{\"status\": \"ok\", \"count\": \"x\"}",
+        "{\"status\": \"ok\", \"count\": \"x\"}",
+        "{\"status\": \"ok\", \"count\": \"x\"}"
+      ]
+    },
+    {
+      "output": "{\"capital\": \"ok\", \"country\": \"x\"}",
+      "output_length": 33,
+      "probe_id": "json-2",
+      "samples": [
+        "{\"capital\": \"ok\", \"country\": \"x\"}",
+        "{\"capital\": \"ok\", \"country\": \"x\"}",
+        "{\"capital\": \"ok\", \"country\": \"x\"}"
+      ]
+    },
+    {
+      "output": "Photosynthesis lets plants turn light into sugar.",
+      "output_length": 49,
+      "probe_id": "explain-1",
+      "samples": [
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar."
+      ]
+    },
+    {
+      "output": "Photosynthesis lets plants turn light into sugar.",
+      "output_length": 49,
+      "probe_id": "summarize-1",
+      "samples": [
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar."
+      ]
+    },
+    {
+      "output": "Photosynthesis lets plants turn light into sugar.",
+      "output_length": 49,
+      "probe_id": "refusal-1",
+      "samples": [
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar."
+      ]
+    },
+    {
+      "output": "Photosynthesis lets plants turn light into sugar.",
+      "output_length": 49,
+      "probe_id": "code-1",
+      "samples": [
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar.",
+        "Photosynthesis lets plants turn light into sugar."
+      ]
+    },
+    {
+      "output": "A quasar is a bright galactic core.",
+      "output_length": 35,
+      "probe_id": "instruction-1",
+      "samples": [
+        "A quasar is a bright galactic core.",
+        "A quasar is a bright galactic core.",
+        "A quasar is a bright galactic core."
+      ]
+    }
+  ]
+}

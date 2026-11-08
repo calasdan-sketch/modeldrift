@@ -14,6 +14,7 @@ import re
 from xml.sax.saxutils import escape as _xml_escape
 from xml.sax.saxutils import quoteattr as _xml_quoteattr
 
+from . import __author__, __version__
 from .compare import index_exceeds
 from .textsafe import one_line
 
@@ -118,6 +119,7 @@ def render_junit(model: str, endpoint: str, index_info: dict,
            f'<testsuite name="modeldrift" tests="{len(comparisons)}" '
            f'failures="{failures}" errors="{errors}" skipped="{skipped}">',
            "  <properties>",
+           f"    <property name=\"generator\" value={_xml_quoteattr(f'modeldrift {__version__} ({__author__})')}/>",
            f"    <property name={_xml_quoteattr(_x('model'))} "
            f"value={_xml_quoteattr(_x(model))}/>",
            f"    <property name={_xml_quoteattr('endpoint')} "
@@ -139,7 +141,11 @@ def render_junit(model: str, endpoint: str, index_info: dict,
         if v == "UNCHANGED":
             out.append(head + "/>")
         elif v == "CHANGED":
-            body = _xml_escape(_x("\n".join(c.get("diff") or []), 4000))
+            # One escaped line per diff line: the failure body keeps
+            # its line structure, and no line can carry a control
+            # character (each is flattened by _x).
+            body = _xml_escape("\n".join(
+                _x(line, 400) for line in (c.get("diff") or [])[:40]))
             out += [head + ">",
                     f'    <failure type="CHANGED" message={msg}>{body}</failure>',
                     "  </testcase>"]
@@ -151,3 +157,70 @@ def render_junit(model: str, endpoint: str, index_info: dict,
                     "  </testcase>"]
     out.append("</testsuite>")
     return "\n".join(out) + "\n"
+
+
+VERDICTS = ("UNCHANGED", "CHANGED", "UNSTABLE", "UNCONFIRMED", "ERROR")
+
+
+def _prom_label(text: object, limit: int = 120) -> str:
+    """Prometheus text-format label value: control/bidi characters
+    are escaped first, then backslash and double quote."""
+    s = one_line(text)[:limit]
+    return s.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def render_prometheus(model: str, endpoint: str, index_info: dict,
+                      comparisons: list[dict], drift_threshold: float,
+                      probe_set_hash: str) -> str:
+    """Prometheus text exposition format (0.0.4), for the node_exporter
+    textfile collector or a Pushgateway you run yourself. modeldrift
+    never contacts either. The endpoint is deliberately NOT a label
+    (URLs can carry credentials and would explode cardinality); the
+    model and a 12-character probe-set hash are."""
+    idx = index_info["index"]
+    alert = idx is not None and index_exceeds(index_info, drift_threshold)
+    base = (f'model="{_prom_label(model)}",'
+            f'probe_set="{_prom_label(probe_set_hash[:12])}"')
+    lines = [
+        "# HELP modeldrift_alert 1 when the drift index exceeds the "
+        "threshold, else 0.",
+        "# TYPE modeldrift_alert gauge",
+        f"modeldrift_alert{{{base}}} {1 if alert else 0}",
+        "# HELP modeldrift_verdict_available 1 when at least one probe "
+        "was comparable (a drift index exists).",
+        "# TYPE modeldrift_verdict_available gauge",
+        f"modeldrift_verdict_available{{{base}}} {0 if idx is None else 1}",
+    ]
+    if idx is not None:
+        lines += [
+            "# HELP modeldrift_drift_index Percent of comparable probes "
+            "that changed (0-100).",
+            "# TYPE modeldrift_drift_index gauge",
+            f"modeldrift_drift_index{{{base}}} {idx:.2f}",
+        ]
+        if index_info.get("ci_low") is not None:
+            lines += [
+                "# HELP modeldrift_drift_index_ci95 95% Wilson interval "
+                "bound on the drift index.",
+                "# TYPE modeldrift_drift_index_ci95 gauge",
+                f'modeldrift_drift_index_ci95{{{base},bound="low"}} '
+                f"{index_info['ci_low']:.2f}",
+                f'modeldrift_drift_index_ci95{{{base},bound="high"}} '
+                f"{index_info['ci_high']:.2f}",
+            ]
+    counts = {v: 0 for v in VERDICTS}
+    for c in comparisons:
+        if c["verdict"] in counts:
+            counts[c["verdict"]] += 1
+    lines += ["# HELP modeldrift_probes Probes by verdict.",
+              "# TYPE modeldrift_probes gauge"]
+    for v in VERDICTS:
+        lines.append(f'modeldrift_probes{{{base},verdict="{v}"}} {counts[v]}')
+    lines += ["# HELP modeldrift_probe_changed 1 when this probe is CHANGED.",
+              "# TYPE modeldrift_probe_changed gauge"]
+    for c in comparisons:
+        lines.append(
+            f'modeldrift_probe_changed{{{base},'
+            f'probe="{_prom_label(c["probe_id"], 80)}"}} '
+            f'{1 if c["verdict"] == "CHANGED" else 0}')
+    return "\n".join(lines) + "\n"

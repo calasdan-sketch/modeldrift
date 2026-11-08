@@ -59,3 +59,37 @@ Backward compatible: new flags are opt-in; two defaults changed on purpose -- `c
 
 ### Tests
 - 106 -> 160 passing (54 new in tests/test_v040.py; mock servers only).
+
+### Round 5 (still 0.4.0, unreleased)
+
+Backward compatible. Files written by v0.3.0 (baseline, run, index, probes)
+still work -- pinned by a test using fixtures produced by the real v0.3.0 code.
+Visible changes: `--version` now also names the author; JSON reports gain a
+`tool` object; JUnit gains a `generator` property; `estimate` gains a
+`resolution` note/field; `--format prometheus` is new.
+
+- Author/maintainer is exactly "Calas Automations Inc." in pyproject
+  (`authors`, `maintainers`), LICENSE, `__author__`, `--version`, JSON and
+  JUnit tool metadata; a test pins every one. No GitHub URL in package metadata.
+- Packaging: SPDX `license = "MIT"` + `license-files` (needs setuptools>=77 to
+  BUILD; installing the wheel needs nothing), `py.typed` shipped, Python
+  classifiers for the versions actually run (3.11-3.13).
+- Fixed: a lone surrogate in a model answer (or any non-ASCII character on an
+  ASCII/cp1252 console) crashed `check`/`report` with a traceback. The console
+  now prints `\uXXXX` escapes instead of raising.
+- Fixed: `safe_text` missed soft hyphen, the deprecated U+206A-206F controls,
+  musical formatting characters, interlinear annotation marks, fillers,
+  private-use and lone-surrogate code points; it now escapes every
+  control/format/surrogate/private-use/line-separator category.
+- Fixed: a probe/baseline/run/index file with invalid UTF-8 or absurd nesting
+  gave a traceback; now a plain error. A UTF-8 BOM (Windows Notepad) is accepted.
+- Fixed: the 95% interval could exclude its own estimate by one float ulp
+  (k = n gave upper bound 0.9999999999999999).
+- Fixed: JUnit `<failure>` bodies lost their line breaks.
+- Windows (static review only): atomic replace retries on PermissionError;
+  history and temp files open in binary mode.
+- New: `--format prometheus` (text exposition format; never contacts anything).
+- New: `benchmarks/mutation_check.py` (break one condition at a time, confirm
+  the tests notice). It found an untested boundary (`p <= alpha`), now tested.
+- Tests: 189 -> see docs/ROUND5.md (property tests with hypothesis, golden
+  files for every output format, v0.3.0 upgrade fixtures).

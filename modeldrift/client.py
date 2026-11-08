@@ -416,7 +416,7 @@ def run_probes(client: OpenAIClient, model: str,
 
     results = []
     for probe in probes:
-        samples = []
+        samples: list[str] = []
         errors = []
         fingerprints = []
         output_lengths = []

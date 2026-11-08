@@ -1,0 +1,27 @@
+# HELP modeldrift_alert 1 when the drift index exceeds the threshold, else 0.
+# TYPE modeldrift_alert gauge
+modeldrift_alert{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab"} 1
+# HELP modeldrift_verdict_available 1 when at least one probe was comparable (a drift index exists).
+# TYPE modeldrift_verdict_available gauge
+modeldrift_verdict_available{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab"} 1
+# HELP modeldrift_drift_index Percent of comparable probes that changed (0-100).
+# TYPE modeldrift_drift_index gauge
+modeldrift_drift_index{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab"} 50.00
+# HELP modeldrift_drift_index_ci95 95% Wilson interval bound on the drift index.
+# TYPE modeldrift_drift_index_ci95 gauge
+modeldrift_drift_index_ci95{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab",bound="low"} 9.45
+modeldrift_drift_index_ci95{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab",bound="high"} 90.55
+# HELP modeldrift_probes Probes by verdict.
+# TYPE modeldrift_probes gauge
+modeldrift_probes{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab",verdict="UNCHANGED"} 1
+modeldrift_probes{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab",verdict="CHANGED"} 1
+modeldrift_probes{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab",verdict="UNSTABLE"} 1
+modeldrift_probes{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab",verdict="UNCONFIRMED"} 1
+modeldrift_probes{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab",verdict="ERROR"} 1
+# HELP modeldrift_probe_changed 1 when this probe is CHANGED.
+# TYPE modeldrift_probe_changed gauge
+modeldrift_probe_changed{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab",probe="math-1"} 1
+modeldrift_probe_changed{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab",probe="fact-1"} 0
+modeldrift_probe_changed{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab",probe="fact-2"} 0
+modeldrift_probe_changed{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab",probe="json-1"} 0
+modeldrift_probe_changed{model="gpt-x \"quoted\" \\ back",probe_set="0123456789ab",probe="evil\\u202e-1"} 0

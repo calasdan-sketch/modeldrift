@@ -1,0 +1,15 @@
+modeldrift report: gpt-x "quoted" \ back
+endpoint: http://127.0.0.1:11434/v1
+probe set: 0123456789ab
+drift index: 50.00 (1 of 2 probes changed)
+uncertainty: 95% interval 9.4-90.5 on 2 comparable probe(s) (Wilson; few probes = wide interval)
+probes: 1 changed, 1 unchanged, 1 errored, 1 unstable, 1 unconfirmed, 5 total
+by surface (changed/comparable): evil\u202e 0/0 (+1 excluded), fact 0/1 (+1 excluded), json 0/0 (+1 excluded), math 1/1
+DRIFT ALERT: index exceeds threshold 0.0
+  CHANGED math-1 (exact output differs; CONFIRMED)
+    - 42
+    + forty-two <b>&</b>
+  UNCHANGED fact-1 (ok)
+  UNSTABLE fact-2: no consensus
+  UNCONFIRMED json-1: did not replicate
+  ERROR evil\u202e-1: boom \x1b[31m red | pipe `tick` @user

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="modeldrift" tests="5" failures="1" errors="1" skipped="2">
+  <properties>
+    <property name="generator" value="modeldrift 0.4.0 (Calas Automations Inc.)"/>
+    <property name="model" value='gpt-x "quoted" \ back'/>
+    <property name="endpoint" value="http://127.0.0.1:11434/v1"/>
+    <property name="probe_set" value="0123456789ab"/>
+    <property name="drift_index" value="50.00"/>
+    <property name="alert" value="true"/>
+  </properties>
+  <testcase classname='gpt-x "quoted" \ back' name="math-1">
+    <failure type="CHANGED" message="exact output differs; CONFIRMED">- 42
++ forty-two &lt;b&gt;&amp;&lt;/b&gt;</failure>
+  </testcase>
+  <testcase classname='gpt-x "quoted" \ back' name="fact-1"/>
+  <testcase classname='gpt-x "quoted" \ back' name="fact-2">
+    <skipped message="no consensus"/>
+  </testcase>
+  <testcase classname='gpt-x "quoted" \ back' name="json-1">
+    <skipped message="did not replicate"/>
+  </testcase>
+  <testcase classname='gpt-x "quoted" \ back' name="evil\u202e-1">
+    <error type="ERROR" message="boom \x1b[31m red | pipe `tick` @user"/>
+  </testcase>
+</testsuite>
