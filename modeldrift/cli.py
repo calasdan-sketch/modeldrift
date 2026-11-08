@@ -197,6 +197,23 @@ def _warn_partial_errors(results: list[dict]) -> None:
             )
 
 
+def _print_verdict(args, model, endpoint, index_info, comparisons,
+                   probe_set_hash, alert, extra=None) -> None:
+    """Print the verdict as text, JSON (--json / --format json), or
+    GitHub-flavoured markdown (--format markdown)."""
+    fmt = "json" if args.json else args.format
+    if fmt == "json":
+        print(json.dumps(reportmod.render_json(
+            model, endpoint, index_info, comparisons, args.drift_threshold,
+            probe_set_hash, alert,
+        ) | (extra or {}), indent=2))
+        return
+    render = (reportmod.render_markdown if fmt == "markdown"
+              else reportmod.render_text)
+    print(render(model, endpoint, index_info, comparisons,
+                 args.drift_threshold, probe_set_hash), end="")
+
+
 def cmd_init(args) -> int:
     path = Path(args.probes)
     if path.exists() and not args.force:
@@ -405,17 +422,9 @@ def cmd_check(args) -> int:
     )
     if exit_code == 2 or low_coverage:
         _warn_partial_errors(results)
-        if args.json:
-            print(json.dumps(reportmod.render_json(
-                args.model, display_endpoint.rstrip("/"), index_info,
-                comparisons, args.drift_threshold, probe_set["hash"],
-                False,
-            ) | {"length_warnings": length_warnings}, indent=2))
-        else:
-            print(reportmod.render_text(
-                args.model, display_endpoint.rstrip("/"), index_info,
-                comparisons, args.drift_threshold, probe_set["hash"],
-            ), end="")
+        _print_verdict(args, args.model, display_endpoint.rstrip("/"),
+                       index_info, comparisons, probe_set["hash"], False,
+                       {"length_warnings": length_warnings})
         if low_coverage:
             print(
                 "modeldrift: error: no verdict: low coverage "
@@ -450,16 +459,9 @@ def cmd_check(args) -> int:
     except reportmod.CorruptIndexError as e:
         return _fail(str(e))
     _warn_partial_errors(results)
-    if args.json:
-        print(json.dumps(reportmod.render_json(
-            args.model, display_endpoint.rstrip("/"), index_info,
-            comparisons, args.drift_threshold, probe_set["hash"], alert,
-        ) | {"length_warnings": length_warnings}, indent=2))
-    else:
-        print(reportmod.render_text(
-            args.model, display_endpoint.rstrip("/"), index_info,
-            comparisons, args.drift_threshold, probe_set["hash"],
-        ), end="")
+    _print_verdict(args, args.model, display_endpoint.rstrip("/"),
+                   index_info, comparisons, probe_set["hash"], alert,
+                   {"length_warnings": length_warnings})
     return exit_code
 
 
@@ -514,18 +516,8 @@ def cmd_report(args) -> int:
     # Legacy baselines may store a raw (userinfo-bearing) endpoint;
     # sanitize defensively at render time.
     display_endpoint = sanitize_endpoint(baseline["endpoint"])
-    if args.json:
-        print(json.dumps(reportmod.render_json(
-            baseline["model"], display_endpoint, index_info,
-            comparisons, args.drift_threshold,
-            baseline["probe_set_hash"], alert,
-        ), indent=2))
-    else:
-        print(reportmod.render_text(
-            baseline["model"], display_endpoint, index_info,
-            comparisons, args.drift_threshold,
-            baseline["probe_set_hash"],
-        ), end="")
+    _print_verdict(args, baseline["model"], display_endpoint, index_info,
+                   comparisons, baseline["probe_set_hash"], alert)
     return 0  # report never fails the run — it re-renders a verdict
 
 
@@ -650,6 +642,10 @@ def build_parser() -> argparse.ArgumentParser:
                          help="alert when the drift INDEX (0-100) exceeds "
                          "this; probe sensitivity lives in the probe "
                          "file's similarity thresholds, not here")
+    p_check.add_argument("--format", choices=["text", "json", "markdown"],
+                         default="text",
+                         help="output format (--json is the same as "
+                         "--format json)")
     p_check.set_defaults(func=cmd_check)
 
     p_report = sub.add_parser(
@@ -664,6 +660,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "this; probe sensitivity lives in the probe "
                           "file's similarity thresholds, not here")
     p_report.add_argument("--json", action="store_true")
+    p_report.add_argument("--format", choices=["text", "json", "markdown"],
+                          default="text",
+                          help="output format (--json is the same as "
+                          "--format json)")
     p_report.set_defaults(func=cmd_report)
 
     p_cal = sub.add_parser(

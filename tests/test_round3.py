@@ -1,6 +1,9 @@
 """Round 3: calibrate noise profile, length-shift warning, markdown report."""
 
 import json
+from pathlib import Path
+
+import pytest
 
 from test_stability import RotatingServer, _write_probes
 from modeldrift.cli import main
@@ -103,3 +106,40 @@ def test_length_shift_in_json(tmp_path, capsys):
     assert doc["length_warnings"] == [{
         "probe_id": "verbose", "baseline_chars": len(SHORT),
         "current_chars": len(LONG)}]
+
+
+# --- M3: markdown report + GitHub Actions example ---
+
+GOLDEN = Path(__file__).parent / "golden" / "check_42_43.md"
+EXAMPLE = Path(__file__).parent.parent / "examples" / "github-actions-weekly.yml"
+
+
+def test_markdown_report_golden_42_43(tmp_path, capsys):
+    from helpers import FakeOpenAIServer
+    from test_cli import PROMPTS, _args, _baseline
+    with FakeOpenAIServer() as server:
+        base = _baseline(tmp_path, server, capsys)
+        server.outputs[PROMPTS["math"]] = "43"
+        run = ["--baseline", base, "--run-file", str(tmp_path / "run.json")]
+        code = main(_args(tmp_path, server, "check", *run,
+                          "--index-file", str(tmp_path / "index.json"),
+                          "--format", "markdown"))
+        assert code == 1
+        checked = capsys.readouterr().out
+        code = main(["report", "--probes", str(tmp_path / "probes.json"),
+                     *run, "--format", "markdown"])
+        assert code == 0
+        reported = capsys.readouterr().out
+        endpoint = server.endpoint
+    assert checked == reported
+    golden = GOLDEN.read_text(encoding="utf-8")
+    assert reported.replace(endpoint, "ENDPOINT") == golden
+
+
+def test_github_actions_example_is_valid_yaml():
+    yaml = pytest.importorskip("yaml")
+    text = EXAMPLE.read_text(encoding="utf-8")
+    doc = yaml.safe_load(text)
+    assert "jobs" in doc
+    assert "report --format markdown >> \"$GITHUB_STEP_SUMMARY\"" in text
+    assert "secrets.OPENAI_API_KEY" in text

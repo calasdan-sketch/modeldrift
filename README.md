@@ -312,6 +312,19 @@ would trade false greens for false reds.
 0 9 * * 1 cd /path/to/project && modeldrift check --model gpt-x --endpoint https://api.example.com/v1 >> drift.log 2>&1
 ```
 
+`check` and `report` also take `--format markdown`, which prints a
+GitHub-flavoured summary: the index, the counts, a table of CHANGED
+probes, and each diff in a fenced block (ERROR and UNSTABLE probes
+get their own tables). `--json` is the same as `--format json`.
+
+`examples/github-actions-weekly.yml` is an example workflow that runs
+`check` every Monday and appends `report --format markdown` to the
+job summary, with the key taken from the `OPENAI_API_KEY` repository
+secret. It is an example to adapt, not something this repo runs:
+modeldrift is not on PyPI, so you point its install step at your own
+copy of the source. When `check` gives no verdict (exit 2) it writes
+no run file, so the summary stays empty and the job fails.
+
 ## Exit codes
 
 | Code | Meaning |

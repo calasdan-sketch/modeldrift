@@ -1,0 +1,38 @@
+# Weekly modeldrift check on GitHub Actions (example; copy into
+# .github/workflows/ of the repo that holds your probe set and baseline).
+#
+# Assumes modeldrift-probes.json and modeldrift-baseline.json are
+# committed at the repo root, recorded with the same --model and
+# --endpoint used below. The API key comes from the repository secret
+# OPENAI_API_KEY; it is never written to any file.
+#
+# The job fails on a drift alert (exit 1) or no verdict (exit 2), and
+# the markdown report is added to the run's summary page either way.
+
+name: modeldrift weekly
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"   # Mondays 09:00 UTC
+  workflow_dispatch:
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # modeldrift is not on PyPI. Point this at your copy of the
+      # modeldrift source (a vendored folder or a git URL you control).
+      - run: pip install ./modeldrift
+      - name: Check for drift
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set +e
+          modeldrift check --model "${{ vars.MODELDRIFT_MODEL }}" --endpoint "${{ vars.MODELDRIFT_ENDPOINT }}"
+          code=$?
+          modeldrift report --format markdown >> "$GITHUB_STEP_SUMMARY"
+          exit $code

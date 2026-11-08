@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -77,6 +78,62 @@ def render_text(model: str, endpoint: str, index_info: dict,
             if not comp["diff"]:
                 lines.append(f"    baseline: {comp['baseline']}")
                 lines.append(f"    current:  {comp['current']}")
+    return "\n".join(lines) + "\n"
+
+
+def _md_cell(text) -> str:
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def _md_fence(body: str, lang: str = "") -> list[str]:
+    """Fenced block whose fence is longer than any backtick run inside."""
+    longest = max((len(r) for r in re.findall(r"`+", body)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return [fence + lang, body, fence]
+
+
+def render_markdown(model: str, endpoint: str, index_info: dict,
+                    comparisons: list[dict], drift_threshold: float,
+                    probe_set_hash: str) -> str:
+    """GitHub-flavoured summary (e.g. for $GITHUB_STEP_SUMMARY): the
+    same verdict as render_text, with a CHANGED table and diffs in
+    fenced blocks. ERROR and UNSTABLE probes are listed, never hidden."""
+    if index_info["index"] is None:
+        index_line = "n/a (no comparable probes)"
+    else:
+        index_line = (f"**{index_info['index']:.2f}** "
+                      f"({index_info['changed']} of "
+                      f"{index_info['comparable']} probes changed)")
+    lines = [
+        f"## modeldrift: {model}", "",
+        f"- Endpoint: `{endpoint}`",
+        f"- Probe set: `{probe_set_hash[:12]}`",
+        f"- Drift index: {index_line}",
+        f"- Probes: {index_info['changed']} changed, "
+        f"{index_info['unchanged']} unchanged, {index_info['errors']} "
+        f"errored, {index_info.get('unstable', 0)} unstable, "
+        f"{index_info['total']} total",
+    ]
+    if index_info["index"] is not None and index_exceeds(index_info, drift_threshold):
+        lines.append(f"- **DRIFT ALERT**: index exceeds threshold {drift_threshold}")
+    elif index_info["index"] is not None:
+        lines.append(f"- No drift alert (threshold {drift_threshold})")
+    for verdict in ("CHANGED", "ERROR", "UNSTABLE"):
+        rows = [c for c in comparisons if c["verdict"] == verdict]
+        if not rows:
+            continue
+        lines += ["", f"### {verdict}", "", "| Probe | Detail |", "|---|---|"]
+        lines += [f"| {_md_cell(c['probe_id'])} | {_md_cell(c['detail'])} |"
+                  for c in rows]
+        if verdict != "CHANGED":
+            continue
+        for c in rows:
+            lines += ["", f"#### {c['probe_id']}", ""]
+            if c["diff"]:
+                lines += _md_fence("\n".join(c["diff"]), "diff")
+            else:
+                lines += _md_fence(f"baseline: {c['baseline']}\n"
+                                   f"current:  {c['current']}")
     return "\n".join(lines) + "\n"
 
 
