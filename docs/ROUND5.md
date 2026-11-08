@@ -39,7 +39,7 @@ modeldrift --version   ->  modeldrift 0.4.0 (c) 2026 Calas Automations Inc., MIT
 | Statistician | The Wilson interval for k = n came out 0.9999999999999999, i.e. excluded its own estimate (and similar at k = 0) | hypothesis property `0 <= lo <= k/n <= hi <= 1` | Fixed (clamped around the estimate); test |
 | Statistician | `binom_cdf` is a float sum; is it right? | differential test against exact rational arithmetic over n <= 60, p in 0.01..0.99 | Agrees to 1e-12 |
 | Statistician | Multiple testing: confirmation tests each changed probe at level alpha, and the alert fires if ANY probe is confirmed, so the per-check false-alarm rate is above alpha when several probes look changed | reading `confirm.py`; the committed benchmark (simulated noise, no real drift) measures the realised rate: with a 9-sample baseline (`confirm+b9`) 0.0% to 2.0% false alerts across noise levels 0.02-0.10, plain `confirm` 0.5% to 24.2%, versus 1.4% to 46.6% for the v0.3 default | NOT changed (it would change alert semantics); recorded as idea 18 and in the limits |
-| QA / test methodology | Mutation check: flip 14 key conditions one at a time, run the suite | `python benchmarks/mutation_check.py` | First run: 12 of 14 caught; the two survivors were real gaps (`p <= alpha` boundary; history `seq` check against a re-hashed forged record). Both now have tests (see final run below) |
+| QA / test methodology | Mutation check: flip 14 key conditions one at a time, run the suite | `python benchmarks/mutation_check.py` | First run: 12 of 14 caught; the two survivors were real gaps (`p <= alpha` boundary; history `seq` check against a re-hashed forged record), both now tested. Second full run: 12 of 14; one survivor was an equivalent mutation (the Wilson LOWER clamp never matters; the mutation was retargeted to the upper bound, where `k == n` fails by one ulp for n = 4, 10, 14, ... and an exhaustive test now covers it) and one pattern had gone stale after a mypy edit. Final: those two re-run with `--only 5,13` and caught, so all 14 are caught (across two runs, not one clean full run) |
 | QA / test methodology | Property tests: safe_text output is always encodable, clean and idempotent; JUnit always parses; Prometheus labels always parse; any single-byte change to the history file breaks verification | `pytest tests/test_round5_properties.py` | All hold (hypothesis, derandomized) |
 | QA / test methodology | Golden files for every output format (text, JSON, Markdown, JUnit, Prometheus) with hostile text in them | `pytest tests/test_round5.py -k golden` | Added; regenerate with `MODELDRIFT_UPDATE_GOLDEN=1` and review the diff |
 | Hostile-input fuzzer | Invisible characters not caught: soft hyphen, U+206A-206F, U+FFF9-FFFC, musical formatting marks, hangul/halfwidth fillers, private use, lone surrogates | `python3 -c "from modeldrift.textsafe import safe_text; ..."` | Fixed: every control/format/surrogate/private-use/line-separator character is escaped |
@@ -86,7 +86,7 @@ modeldrift --version   ->  modeldrift 0.4.0 (c) 2026 Calas Automations Inc., MIT
 
 ## Numbers
 
-- Tests: 189 before, 244 after on Python 3.13 (see the final line below for the committed state).
+- Tests: 189 before, 245 after (Python 3.13; 74 s before, about 75-80 s after on a loaded machine).
 - Benchmark (`python benchmarks/simulate.py --trials 1000 --seed 7`): output is
   byte-identical to the committed `benchmarks/results.json` (no verdict logic
   changed). It took about 21 minutes on a heavily loaded shared machine.

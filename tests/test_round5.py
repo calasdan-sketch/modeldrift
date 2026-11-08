@@ -397,3 +397,12 @@ def test_history_rejects_a_forged_record_with_a_valid_hash_but_wrong_seq(
     p.write_text("\n".join(lines) + "\n")
     v = H.verify(p)
     assert not v["ok"] and any("sequence number" in x for x in v["problems"])
+
+
+def test_wilson_interval_never_excludes_its_estimate_exhaustive():
+    """Every (k, n) up to n = 399. Without the clamp, k == n fails for
+    n = 4, 10, 14, 19, ... by one float ulp."""
+    for n in range(1, 400):
+        for k in range(n + 1):
+            lo, hi = C.wilson_interval(k, n)
+            assert 0.0 <= lo <= k / n <= hi <= 1.0, (k, n)

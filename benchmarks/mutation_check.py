@@ -35,8 +35,8 @@ MUTATIONS = [
     ("compare.py", "comparable = changed + unchanged\n",
      "comparable = changed + unchanged + errors\n",
      "errors must not count as comparable"),
-    ("compare.py", "min(centre - half, phat)", "centre - half",
-     "Wilson lower bound must not exceed the estimate"),
+    ("compare.py", "max(centre + half, phat)", "centre + half",
+     "Wilson upper bound must not fall below the estimate (k == n)"),
     ("compare.py", 'return verdict["verdict"] == "UNCHANGED"',
      'return verdict["verdict"] != "UNCHANGED"',
      "a sample conforms when the probe says UNCHANGED"),
@@ -54,8 +54,7 @@ MUTATIONS = [
      "pipes must not end a Markdown table cell"),
     ("formats.py", "replace('\"', '\\\\\"')", "replace('\"', '\"')",
      "Prometheus label quotes must be escaped"),
-    ("cli.py", 'stream.reconfigure(errors="backslashreplace")',
-     'stream.reconfigure(errors="strict")',
+    ("cli.py", '(errors="backslashreplace")', '(errors="strict")',
      "console must never raise on unprintable text"),
     ("cli.py", "return (1 if alert else 0), index_info, alert",
      "return 0, index_info, alert",
@@ -71,11 +70,16 @@ TESTS = ["tests/test_compare.py", "tests/test_baseline.py",
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--only", default="",
+                    help="comma-separated mutation numbers to run")
     ns = ap.parse_args()
     work = Path(tempfile.mkdtemp(prefix="modeldrift-mut-"))
     survivors = []
     try:
+        wanted = {int(x) for x in ns.only.split(",") if x.strip()}
         for i, (fname, old, new, why) in enumerate(MUTATIONS, 1):
+            if wanted and i not in wanted:
+                continue
             tree = work / f"m{i}"
             shutil.copytree(ROOT, tree, ignore=shutil.ignore_patterns(
                 ".git", "__pycache__", ".pytest_cache", ".ruff_cache",
@@ -101,8 +105,8 @@ def main() -> int:
     finally:
         if not ns.keep:
             shutil.rmtree(work, ignore_errors=True)
-    print(f"\n{len(MUTATIONS) - len(survivors)} of {len(MUTATIONS)} "
-          "mutations caught")
+    ran = len(wanted) if wanted else len(MUTATIONS)
+    print(f"\n{ran - len(survivors)} of {ran} mutations caught")
     for i, why, note in survivors:
         print(f"  survivor [{i}] {why}: {note}")
     return 1 if survivors else 0
