@@ -1,19 +1,67 @@
-# modeldrift — provider-side model drift monitor
+<!-- Image URLs are absolute on purpose: GitHub resolves relative paths, PyPI does not. -->
+![modeldrift: Provider-side model drift monitor.](https://raw.githubusercontent.com/calasdan-sketch/modeldrift/main/docs/brand/modeldrift-banner.png)
 
-Providers update models behind the same name. Same inputs, different
-outputs, no announcement. Silent model drift is an unpriced risk on
-every LLM app — teams discover it via user complaints.
+**Providers change models behind the same name. modeldrift runs a fixed probe set against a model on a schedule and tells you, with the diff, when its answers shift.**
 
-modeldrift runs a FIXED, versioned probe set against a provider
-model on a schedule and alerts when outputs shift beyond threshold,
-with the diff.
+```bash
+pip install modeldrift && modeldrift init && modeldrift baseline --model <model> --endpoint <url>
+```
 
-**promptregress tests YOUR prompts; modeldrift monitors THEIR
-models.** Langfuse/LangSmith trace your traffic but do not run a
-fixed probe set against provider drift. The public drift index
-("gpt-x shifted 12% on reasoning evals this week") is the long game
-— the ratings agency for the model economy. v1 is the local monitor
-that makes the index possible.
+Needs Python 3.9 or newer, nothing else (standard library only). Then run `modeldrift check` with the same `--model` and `--endpoint` whenever you want to know if the model moved. The default endpoint is a local Ollama (`http://127.0.0.1:11434/v1`).
+
+A real run: baseline, then the model silently changes one answer (42 to 43), then `check`. The endpoint here is a local stand-in server with canned answers (not a live provider); the model name is `demo-model`, and the exit code is 1:
+
+```
+$ modeldrift baseline --model demo-model --endpoint http://127.0.0.1:18765/v1
+baseline written: ./modeldrift-baseline.json (11 probes, model demo-model, probe set 9d548916fb51)
+(exit 0)
+$ modeldrift check --model demo-model --endpoint http://127.0.0.1:18765/v1
+modeldrift report: demo-model
+endpoint: http://127.0.0.1:18765/v1
+probe set: 9d548916fb51
+drift index: 9.09 (1 of 11 probes changed)
+probes: 1 changed, 10 unchanged, 0 errored, 11 total
+DRIFT ALERT: index exceeds threshold 0.0
+  CHANGED math-1 (exact output differs)
+    --- baseline
+    +++ current
+    @@ -1 +1 @@
+    -42
+    +43
+  UNCHANGED fact-1 (exact output matches)
+  UNCHANGED logic-1 (exact output matches)
+  UNCHANGED fact-2 (exact output matches)
+  UNCHANGED json-1 (all 2 field(s) match)
+  UNCHANGED json-2 (all 2 field(s) match)
+  UNCHANGED explain-1 (similarity 1.000 vs threshold 0.90)
+  UNCHANGED summarize-1 (similarity 1.000 vs threshold 0.85)
+  UNCHANGED refusal-1 (similarity 1.000 vs threshold 0.85)
+  UNCHANGED code-1 (similarity 1.000 vs threshold 0.85)
+  UNCHANGED instruction-1 (expected substring 'quasar' present in output)
+verdict: needs attention - review the CHANGED probes above; if the change is expected, record a new baseline: modeldrift baseline --force --model demo-model --endpoint <url>
+(exit 1)
+```
+
+- **Fixed, versioned probes.** 11 standard probes (math, facts, reasoning, JSON format, summarization, refusal, code, instruction), hashed so numbers are only compared across the same set.
+- **Drift is separated from noise.** Three samples per probe and a majority verdict; noisy probes report UNSTABLE instead of crying wolf, and errors are never counted as drift.
+- **Local and $0.** Talks only to the endpoint you choose, keys come from an environment variable, no telemetry. OpenAI-compatible endpoints and the native Anthropic API.
+
+[![PyPI](https://img.shields.io/pypi/v/modeldrift)](https://pypi.org/project/modeldrift/)
+![License](https://img.shields.io/badge/license-MIT-blue)
+![Python](https://img.shields.io/badge/python-%3E%3D3.9-blue)
+
+## Limits up front
+
+- No real provider was probed during development: the HTTP path was tested against local fake servers, and the Anthropic path is not yet run against the live API (unverified).
+- The comparison is deterministic; the check is not. It samples a nondeterministic provider, so reruns can differ, and a clean run shows drift was not seen, not that it cannot happen.
+- Index numbers are only comparable across runs of the same probe set, model and endpoint.
+- No hosted index, dashboards, schedulers or alert integrations: the gate is an exit code and a report. No native Gemini adapter.
+
+Full list: [The honesty contract](#the-honesty-contract-read-this-before-trusting-a-verdict) and [What v0.3.0 does NOT do](#what-v030-does-not-do). Changes: [CHANGELOG.md](CHANGELOG.md).
+
+> The GitHub repository is private for now. The banner above, and the badges, resolve only once the repository is made public.
+
+**promptregress (now prompt-assert) tests YOUR prompts; modeldrift monitors THEIR models.** Langfuse and LangSmith trace your traffic but do not run a fixed probe set against provider drift. A public drift index is the long game; v1 is the local monitor that makes it possible.
 
 ## Install (local, $0)
 

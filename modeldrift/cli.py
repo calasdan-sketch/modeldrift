@@ -218,6 +218,13 @@ def _print_verdict(args, model, endpoint, index_info, comparisons,
               else reportmod.render_text)
     print(render(model, endpoint, index_info, comparisons,
                  args.drift_threshold, probe_set_hash), end="")
+    if fmt == "text":
+        if alert:
+            print("verdict: needs attention - review the CHANGED probes above; "
+                  "if the change is expected, record a new baseline: "
+                  f"modeldrift baseline --force --model {model} --endpoint <url>")
+        elif index_info["index"] is not None:
+            print("verdict: ok - no drift alert.")
 
 
 def cmd_init(args) -> int:

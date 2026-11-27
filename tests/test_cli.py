@@ -267,3 +267,18 @@ def test_remote_endpoint_without_key_exits_2(tmp_path, capsys, monkeypatch):
     ])
     assert code == 2
     assert "no API key" in capsys.readouterr().err
+
+
+def test_check_text_report_ends_with_a_verdict_line(tmp_path, capsys):
+    with FakeOpenAIServer() as server:
+        base = _baseline(tmp_path, server, capsys)
+        extra = ("--baseline", base, "--run-file", str(tmp_path / "run.json"),
+                 "--index-file", str(tmp_path / "index.json"))
+        assert main(_args(tmp_path, server, "check", *extra)) == 0
+        assert capsys.readouterr().out.strip().splitlines()[-1] == (
+            "verdict: ok - no drift alert.")
+        server.outputs[PROMPTS["math"]] = "43"
+        assert main(_args(tmp_path, server, "check", *extra)) == 1
+        last = capsys.readouterr().out.strip().splitlines()[-1]
+        assert last.startswith("verdict: needs attention")
+        assert "modeldrift baseline --force" in last
