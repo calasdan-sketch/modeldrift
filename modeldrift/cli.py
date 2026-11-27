@@ -43,6 +43,9 @@ from . import report as reportmod
 from .client import (
     EndpointError,
     OpenAIClient,
+    STYLES,
+    default_key_env,
+    detect_style,
     resolve_api_key,
     run_probes,
     sanitize_endpoint,
@@ -74,12 +77,15 @@ def _load_probes(path: str):
 
 
 def _build_client(args) -> OpenAIClient | None:
+    style = detect_style(args.endpoint, args.api_style)
+    env = args.api_key_env or default_key_env(style)
     try:
-        key = resolve_api_key(args.endpoint, args.api_key_env)
+        key = resolve_api_key(args.endpoint, env)
     except EndpointError as e:
         print(f"modeldrift: error: {e}", file=sys.stderr)
         return None
-    return OpenAIClient(args.endpoint, key, timeout=args.timeout)
+    return OpenAIClient(args.endpoint, key, timeout=args.timeout,
+                        style=style)
 
 
 def _run_or_fail(client: OpenAIClient, model: str, probes: list[dict]):
@@ -603,7 +609,14 @@ def _common_endpoint(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--probes", default=DEFAULT_PROBES)
     parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT)
     parser.add_argument("--model", required=True)
-    parser.add_argument("--api-key-env", default=DEFAULT_API_KEY_ENV)
+    parser.add_argument(
+        "--api-key-env", default=None,
+        help=f"environment variable holding the key (default "
+        f"{DEFAULT_API_KEY_ENV}, or ANTHROPIC_API_KEY for Anthropic)")
+    parser.add_argument(
+        "--api-style", choices=STYLES, default="auto",
+        help="auto (default): Anthropic Messages API for "
+        "api.anthropic.com, OpenAI-compatible otherwise")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument("--json", action="store_true")
 

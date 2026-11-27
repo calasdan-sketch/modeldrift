@@ -718,4 +718,4 @@ def test_r16_written_files_are_owner_only(tmp_path):
 
 
 def test_version_is_0_3_0():
-    assert __version__ == "0.3.0"
+    assert __version__ == "0.4.0"

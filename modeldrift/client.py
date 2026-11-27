@@ -79,11 +79,32 @@ def resolve_api_key(endpoint: str, api_key_env: str) -> str | None:
     )
 
 
+STYLES = ("auto", "openai", "anthropic")
+ANTHROPIC_VERSION = "2023-06-01"
+
+
+def detect_style(endpoint: str, style: str = "auto") -> str:
+    """Resolve --api-style. auto = anthropic only for api.anthropic.com."""
+    if style in ("openai", "anthropic"):
+        return style
+    try:
+        host = urllib.parse.urlparse(endpoint).hostname or ""
+    except ValueError:
+        host = ""
+    return "anthropic" if host == "api.anthropic.com" else "openai"
+
+
+def default_key_env(style: str) -> str:
+    return "ANTHROPIC_API_KEY" if style == "anthropic" else "OPENAI_API_KEY"
+
+
 class OpenAIClient:
-    """Minimal chat-completions client."""
+    """Minimal chat client: OpenAI-compatible, or native Anthropic Messages."""
 
     def __init__(self, endpoint: str, api_key: str | None = None,
-                 timeout: int = 120):
+                 timeout: int = 120, style: str = "openai"):
+        self.style = style
+        suffix = "/messages" if style == "anthropic" else "/chat/completions"
         # Build the REQUEST url by inserting /chat/completions
         # BEFORE any query string or fragment: appending it to the
         # raw string would put it after "?api_key=..." and produce
@@ -92,8 +113,8 @@ class OpenAIClient:
         # display_url, which sanitize_endpoint strips.
         parts = urllib.parse.urlparse(endpoint)
         path = parts.path.rstrip("/")
-        if not path.endswith("/chat/completions"):
-            path = path + "/chat/completions"
+        if not path.endswith(suffix):
+            path = path + suffix
         self.url = urllib.parse.urlunparse(
             (parts.scheme, parts.netloc, path, parts.params,
              parts.query, parts.fragment)
@@ -130,7 +151,11 @@ class OpenAIClient:
             "max_tokens": max_tokens,
         }
         headers = {"Content-Type": "application/json"}
-        if self.api_key:
+        if self.style == "anthropic":
+            headers["anthropic-version"] = ANTHROPIC_VERSION
+            if self.api_key:
+                headers["x-api-key"] = self.api_key
+        elif self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         req = urllib.request.Request(
             self.url,
@@ -165,10 +190,21 @@ class OpenAIClient:
         except json.JSONDecodeError as e:
             raise EndpointError(f"endpoint returned non-JSON output: {e}")
         try:
-            content = payload["choices"][0]["message"]["content"]
+            if self.style == "anthropic":
+                # Join text blocks; thinking/tool blocks are not output.
+                content = [b for b in payload["content"]
+                           if isinstance(b, dict) and b.get("type") == "text"]
+                if not content:
+                    raise EndpointError(
+                        "endpoint returned no text blocks "
+                        f"for {self.display_url}")
+            else:
+                content = payload["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError):
             raise EndpointError(
-                "endpoint response has no choices[0].message.content "
+                "endpoint response has no "
+                + ("content[]" if self.style == "anthropic"
+                   else "choices[0].message.content") + " "
                 f"(got: {str(payload)[:300]})"
             )
         if isinstance(content, list):

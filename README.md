@@ -18,7 +18,8 @@ that makes the index possible.
 ## Install (local, $0)
 
 ```sh
-# not on PyPI yet; install from a clone of this repo:
+pip install modeldrift
+# or, from a clone of this repo:
 pip install .
 # system Python is PEP 668 externally-managed on some machines;
 # then use a venv instead:
@@ -69,6 +70,21 @@ Defaults: probes `./modeldrift-probes.json`, baseline
 `./modeldrift-baseline.json`, last run `./modeldrift-last-run.json`,
 index `./modeldrift-index.json`, endpoint `http://127.0.0.1:11434/v1`
 (Ollama's OpenAI-compatible base). All commands accept `--json`.
+
+## Anthropic (Claude) endpoints
+
+```sh
+export ANTHROPIC_API_KEY=...   # read from the environment only
+modeldrift baseline --model <claude-model-id> --endpoint https://api.anthropic.com/v1
+modeldrift check    --model <claude-model-id> --endpoint https://api.anthropic.com/v1
+```
+
+`--api-style auto` (the default) picks the native Messages API for
+`api.anthropic.com` and OpenAI-compatible everywhere else; force it with
+`--api-style anthropic|openai` (e.g. an Anthropic-compatible gateway).
+For Anthropic the key comes from `ANTHROPIC_API_KEY` unless you pass
+`--api-key-env`. Only text blocks count as output. Tested against a local
+fake server only; not yet run against the live API (unverified).
 
 ## The weekly drift index (defined precisely)
 
@@ -321,7 +337,7 @@ get their own tables). `--json` is the same as `--format json`.
 `check` every Monday and appends `report --format markdown` to the
 job summary, with the key taken from the `OPENAI_API_KEY` repository
 secret. It is an example to adapt, not something this repo runs:
-modeldrift is not on PyPI, so you point its install step at your own
+Install it from PyPI (`pip install modeldrift`) in the install step, or point it at your own
 copy of the source. When `check` gives no verdict (exit 2) it writes
 no run file, so the summary stays empty and the job fails.
 
@@ -380,11 +396,11 @@ the submission protocol, and the data policy are a later build.
 - Parallel probing (sequential by design, to avoid provider rate
   limits) or multi-model comparison in one run (one model per
   baseline, by design).
-- Native Anthropic/Gemini adapters. The client speaks
-  OpenAI-compatible `/chat/completions` only — that covers
-  OpenAI, Ollama, freellmapi, vLLM, LiteLLM gateways, OpenRouter,
-  and most local servers. Anthropic users can point LiteLLM at it.
-  Native adapters are a later candidate, not v0.3.0.
+- Native Gemini adapter. The client speaks OpenAI-compatible
+  `/chat/completions` (OpenAI, Ollama, freellmapi, vLLM, LiteLLM,
+  OpenRouter, most local servers) and, since the next release, the
+  native Anthropic Messages API (see below). Gemini users: use an
+  OpenAI-compatible gateway.
 
 ## What's new in v0.3.0
 
