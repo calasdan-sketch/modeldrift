@@ -27,8 +27,8 @@ def test_calibrate_flags_rotating_probe_and_writes_nothing(
     assert code == 0
     assert "2 probes x 3 samples x 3 runs = 18 calls" in captured.err
     lines = captured.out.splitlines()
-    rotating = next(l for l in lines if "rotating" in l)
-    steady = next(l for l in lines if "steady" in l)
+    rotating = next(line for line in lines if "rotating" in line)
+    steady = next(line for line in lines if "steady" in line)
     assert "UNSTABLE on this provider" in rotating
     assert "2/3" in rotating
     assert "UNSTABLE" not in steady and "3/3" in steady

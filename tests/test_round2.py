@@ -15,7 +15,6 @@ from helpers import FakeOpenAIServer
 from modeldrift import __version__
 from modeldrift.baseline import (
     build_baseline,
-    read_baseline,
     write_baseline,
 )
 from modeldrift.cli import main
@@ -33,7 +32,6 @@ from modeldrift.compare import (
 from modeldrift.probes import (
     EXAMPLE_PROBES,
     ProbeError,
-    load_probe_set,
     probe_set_hash,
     validate_probe_set,
 )

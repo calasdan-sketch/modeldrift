@@ -1,9 +1,7 @@
 """End-to-end CLI cycles against a real local fake endpoint."""
 
 import json
-import os
 
-import pytest
 
 from helpers import FakeOpenAIServer
 from modeldrift.cli import main

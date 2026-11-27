@@ -1,6 +1,5 @@
 """HTTP client against a real local OpenAI-compatible server."""
 
-import os
 
 import pytest
 
